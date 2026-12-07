@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type AppState, type Approval } from "./api.ts";
-import { Chat, ApprovalCard } from "./Chat.tsx";
+import { api, type AppState } from "./api.ts";
+import { Chat } from "./Chat.tsx";
 import { Data } from "./Data.tsx";
 import { Boards } from "./Boards.tsx";
 import { Alerts } from "./Alerts.tsx";
@@ -11,7 +11,7 @@ type Tab = "chat" | "data" | "boards" | "alerts" | "settings";
 const TABS: [Tab, string, () => React.ReactNode][] = [
   ["chat", "채팅", Icon.chat], ["data", "내 자산", Icon.wallet], ["boards", "보드", Icon.board], ["alerts", "알림", Icon.bell], ["settings", "설정", Icon.gear],
 ];
-export type Outbox = { text?: string; preset?: "sync"; nonce: number } | null;
+export type Outbox = { text: string; nonce: number } | null;
 
 export function App() {
   const [tab, setTab] = useState<Tab>("chat");
@@ -42,10 +42,10 @@ export function App() {
   const ask = useCallback((prompt: string, sendNow = false) => {
     setTab("chat");
     if (!sendNow) return setDraft(prompt);
-    setOutbox(prompt === "__sync__" ? { preset: "sync", nonce: Date.now() } : { text: prompt, nonce: Date.now() });
+    setOutbox({ text: prompt, nonce: Date.now() });
   }, []);
 
-  const badge = (state?.unread ?? 0) + (state?.pendingApprovals ?? 0);
+  const badge = state?.unread ?? 0;
   return (
     <div className="app">
       {fatal && <div className="err" style={{ margin: 12 }}>서버에 연결할 수 없습니다: {fatal}</div>}
@@ -53,9 +53,9 @@ export function App() {
         <Chat state={state} sessionId={sessionId} setSessionId={setSessionId} draft={draft} setDraft={setDraft} outbox={outbox}
           onDataChanged={onDataChanged} refreshState={refreshState} openBoard={(id) => { setBoardId(id); setTab("boards"); }} />
       </div>
-      {tab === "data" && <Data version={version} ask={ask} />}
+      {tab === "data" && <Data version={version} ask={ask} onChanged={onDataChanged} mode={state?.mode ?? "live"} />}
       {tab === "boards" && <Boards version={version} openId={boardId} setOpenId={setBoardId} ask={ask} />}
-      {tab === "alerts" && <Alerts version={version} ask={ask} refreshState={refreshState} pending={<PendingApprovals count={state?.pendingApprovals ?? 0} />} />}
+      {tab === "alerts" && <Alerts version={version} ask={ask} refreshState={refreshState} />}
       {tab === "settings" && <Settings state={state} refreshState={refreshState} />}
       <nav className="nav" aria-label="주 메뉴">
         {TABS.map(([id, name, I]) => (
@@ -66,18 +66,5 @@ export function App() {
         ))}
       </nav>
     </div>
-  );
-}
-
-/** 대화에 묶이지 않은(외부 AI가 요청한) 것을 포함해 대기 중인 승인을 모두 보여 준다. */
-function PendingApprovals({ count }: { count: number }) {
-  const [list, setList] = useState<Approval[]>([]);
-  useEffect(() => { api<Approval[]>("/approvals").then((a) => setList(a.filter((x) => x.status === "pending"))).catch(() => {}); }, [count]);
-  if (!list.length) return null;
-  return (
-    <>
-      <div className="section-title" style={{ marginTop: 6 }}>승인 대기</div>
-      {list.map((a) => <div key={a.id} style={{ marginBottom: 10 }}><ApprovalCard id={a.id} /></div>)}
-    </>
   );
 }

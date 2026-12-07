@@ -94,7 +94,7 @@ function claudeErrorText(code: string): string {
 export async function* runCodex(input: RunInput): AsyncGenerator<EngineEvent> {
   const codex = new Codex({
     config: {
-      // 도구 실행 여부는 open-toss의 승인 절차가 맡으므로 Codex 쪽 MCP 승인 창은 끈다 (헤드리스라 응답할 사람이 없다).
+      // 헤드리스라 Codex 쪽 MCP 승인 창은 끈다. 도구는 조회·기록만 하고 돈을 움직이지 않는다.
       mcp_servers: { [MCP_NAME]: { url: input.mcpUrl, tool_timeout_sec: 120, default_tools_approval_mode: "approve" } },
     },
   });

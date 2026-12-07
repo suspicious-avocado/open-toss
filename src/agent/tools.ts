@@ -1,19 +1,10 @@
 // open-toss의 도구 전체. 이 목록 하나가 MCP 서버로 노출되어
 // 앱 안의 Claude·Codex 에이전트와 외부 AI(ChatGPT, Claude 앱 등)가 같은 도구를 쓴다.
 import { z } from "zod";
-import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { readQuery, SCHEMA_DOC, run, now, newId, all } from "../core/db.ts";
 import * as ledger from "../core/ledger.ts";
 import * as boards from "../core/boards.ts";
 import * as sim from "../core/simulate.ts";
-import { device } from "../device/index.ts";
-import { checkTap, checkType, isAuthScreen } from "../device/guard.ts";
-import { center, renderScreen, type Screen } from "../device/types.ts";
-import { sleep } from "../device/adb.ts";
-import { settings } from "../server/settings.ts";
 
 export type UiEvent =
   | { type: "approval"; approvalId: string }
@@ -63,10 +54,10 @@ tool("set_profile", "사용자가 말해 준 개인 정보를 기억한다. 예:
     return { saved: facts.length };
   });
 
-// ── 수집 (폰에서 읽은 내용을 온톨로지에 적재) ────────────────────────────
-tool("save_accounts", "토스 화면에서 읽은 계좌 목록과 잔액을 저장한다. 돌려주는 id를 save_transactions·save_holdings에 쓴다.",
+// ── 수집 (사용자가 직접 불러 준 숫자만 적재) ────────────────────────────
+tool("save_accounts", "사용자가 직접 알려 준 계좌 목록과 잔액을 저장한다. 돌려주는 id를 save_transactions·save_holdings에 쓴다. 지어내지 않는다.",
   { accounts: z.array(z.object({
-      institution: z.string().optional().describe("기본값 '토스'"), kind: z.enum(["bank", "savings", "securities"]),
+      institution: z.string().optional(), kind: z.enum(["bank", "savings", "securities"]),
       name: z.string(), numberTail: z.string().optional().describe("계좌번호 끝 4자리만"),
       balance: z.number().describe("원 단위 잔액. 증권 계좌는 주문가능 예수금"),
     })).min(1) }, false,
@@ -76,7 +67,7 @@ tool("save_accounts", "토스 화면에서 읽은 계좌 목록과 잔액을 저
     return { saved };
   });
 
-tool("save_transactions", "토스 화면에서 읽은 거래내역을 저장한다. 같은 거래는 중복 저장되지 않으므로 겹치는 구간을 다시 보내도 된다. 화면에 보이는 그대로 옮기고 지어내지 않는다.",
+tool("save_transactions", "사용자가 직접 알려 준 거래내역을 저장한다. 같은 거래는 중복 저장되지 않으므로 겹치는 구간을 다시 보내도 된다. 불러 준 값만 옮기고 지어내지 않는다.",
   { accountId: z.string(), transactions: z.array(z.object({
       occurredAt: z.string().describe("YYYY-MM-DD HH:MM (한국 시각)"), amount: z.number().describe("출금은 음수, 입금은 양수 (원)"),
       description: z.string().describe("적요/가맹점명 원문"), counterparty: z.string().optional(), balanceAfter: z.number().optional(),
@@ -254,141 +245,6 @@ tool("delete_alert", "알림 조건을 지운다. 사용자가 명시적으로 �
     run("DELETE FROM alert WHERE id = ?", id);
     ctx.emit({ type: "data_changed" });
     return { ok: true };
-  });
-
-// ── 실행 승인 ─────────────────────────────────────────────────────────────
-tool("request_approval", "송금·주식 주문·상품 가입처럼 돈이 움직이거나 계약이 생기는 실행 전에 반드시 호출한다. 사용자 앱에 승인 카드가 뜬다. 호출 후에는 무엇을 승인해 달라는지 한두 문장으로 알리고 턴을 끝낸다. 사용자가 승인하면 '승인됨' 메시지가 온다.",
-  { kind: z.enum(["transfer", "buy", "sell", "savings", "loan", "other"]), title: z.string().describe("예: 박지민님에게 50,000원 송금"),
-    amount: z.number().optional().describe("원 단위 금액"),
-    details: z.array(z.object({ label: z.string(), value: z.string() })).describe("출금 계좌, 받는 분, 종목, 수량 등 사용자가 확인할 항목") }, false,
-  async (a, ctx) => {
-    const approval = boards.createApproval({
-      sessionId: ctx.sessionId, kind: a.kind, title: a.title, amount: a.amount,
-      details: Object.fromEntries(a.details.map((d) => [d.label, d.value])),
-    });
-    ctx.emit({ type: "approval", approvalId: approval.id });
-    return { approvalId: approval.id, status: "pending", next: "사용자의 승인을 기다립니다. 지금은 실행 버튼을 누를 수 없습니다. 사용자에게 승인 카드를 확인해 달라고 말하고 턴을 끝내세요." };
-  });
-
-tool("finish_execution", "승인된 실행이 끝났을 때(성공이든 실패든) 호출해 승인을 닫는다. 이후 다른 실행에는 새 승인이 필요하다.",
-  { approvalId: z.string(), result: z.string().describe("완료 화면에서 확인한 결과 그대로") }, false,
-  async ({ approvalId, result }, ctx) => {
-    boards.finishApproval(approvalId, result);
-    ctx.emit({ type: "data_changed" });
-    return { ok: true };
-  });
-
-// ── 폰 조작 ───────────────────────────────────────────────────────────────
-let lastShotScale = 1; // 스크린샷을 줄여 보냈을 때의 배율 (스크린샷 좌표 → 기기 좌표)
-
-async function shrinkPng(png: Buffer): Promise<{ data: Buffer; scale: number; width: number }> {
-  const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
-  const long = Math.max(width, height);
-  if (long <= 1100 || process.platform !== "darwin") return { data: png, scale: 1, width };
-  const dir = mkdtempSync(join(tmpdir(), "open-toss-"));
-  const src = join(dir, "s.png"), out = join(dir, "o.png");
-  writeFileSync(src, png);
-  try {
-    await new Promise<void>((res, rej) => execFile("/usr/bin/sips", ["-Z", "1000", src, "--out", out], (e) => (e ? rej(e) : res())));
-    return { data: readFileSync(out), scale: long / 1000, width: Math.round(width / (long / 1000)) };
-  } catch {
-    return { data: png, scale: 1, width };
-  }
-}
-
-async function observation(screenshot: boolean, note?: string): Promise<{ content: Content[] }> {
-  const screen = await device.observe();
-  const auth = isAuthScreen(screen);
-  const header = [
-    note, `앱: ${screen.app} · 화면 ${screen.width}x${screen.height}`,
-    auth ? "⚠️ 본인 인증 화면입니다. 사용자가 폰에서 직접 인증해야 합니다 → phone_wait_for_user" : "",
-  ].filter(Boolean).join("\n");
-  const content: Content[] = [{ type: "text", text: `${header}\n\n${renderScreen(screen)}` }];
-  if (screenshot || !screen.nodes.length) {
-    const png = await device.screenshot().catch(() => null);
-    if (png) {
-      const s = await shrinkPng(png);
-      lastShotScale = s.scale;
-      content.push({ type: "image", data: s.data.toString("base64"), mimeType: "image/png" });
-      content.push({ type: "text", text: `스크린샷 너비 ${s.width}px. 스크린샷에서 읽은 좌표로 누를 때는 phone_tap에 fromScreenshot: true를 주세요.` });
-    } else if (screenshot) {
-      content.push({ type: "text", text: "(이 화면은 스크린샷을 찍을 수 없습니다.)" });
-    }
-  }
-  return { content };
-}
-
-tool("phone_status", "폰 연결 상태와 토스 설치 여부를 확인한다.", {}, true, async () => device.status());
-
-tool("phone_open_toss", "폰에서 토스 앱을 열고 첫 화면을 관찰한다.", {}, false,
-  async () => {
-    await device.openToss();
-    return observation(false, "토스를 열었습니다.");
-  });
-
-tool("phone_observe", "현재 폰 화면을 읽는다. 요소마다 [번호] 라벨 <종류> @좌표 로 나온다. 화면 구조가 비어 있거나 그림·차트를 봐야 하면 screenshot: true.",
-  { screenshot: z.boolean().optional() }, true,
-  async ({ screenshot }) => observation(!!screenshot));
-
-tool("phone_tap", "화면 요소를 누른다. 직전 phone_observe의 요소 번호(node)나 좌표(x, y)를 준다. 누른 뒤의 화면을 돌려준다. 실행 버튼(보내기·구매 등)은 승인 없이는 거부된다.",
-  { node: z.number().int().optional(), x: z.number().optional(), y: z.number().optional(), fromScreenshot: z.boolean().optional() }, false,
-  async ({ node, x, y, fromScreenshot }, ctx) => {
-    const screen = await device.observe();
-    let px: number, py: number;
-    if (node != null) {
-      const n = screen.nodes.find((c) => c.id === node);
-      if (!n) throw new Error(`요소 [${node}]가 지금 화면에 없습니다. phone_observe로 다시 확인하세요.`);
-      [px, py] = center(n);
-    } else if (x != null && y != null) {
-      const k = fromScreenshot ? lastShotScale : 1;
-      [px, py] = [x * k, y * k];
-    } else throw new Error("node 또는 x, y를 주세요.");
-
-    const verdict = checkTap(screen, px, py, !!boards.activeApproval(ctx.sessionId), settings().allowBlindTaps);
-    if (!verdict.allow) return { blocked: true, reason: verdict.reason, message: verdict.message };
-    await device.tap(px, py);
-    await sleep(device.kind === "mock" ? 0 : 900);
-    return observation(false, `눌렀습니다: ${verdict.target?.label ?? `(${Math.round(px)}, ${Math.round(py)})`}`);
-  });
-
-tool("phone_type", "선택된 입력칸에 글자를 넣는다 (금액, 계좌번호, 검색어). 먼저 phone_tap으로 입력칸을 누른다. 비밀번호·인증번호는 절대 입력하지 않는다.",
-  { text: z.string() }, false,
-  async ({ text }) => {
-    const verdict = checkType(await device.observe());
-    if (!verdict.allow) return { blocked: true, reason: verdict.reason, message: verdict.message };
-    await device.type(text);
-    await sleep(device.kind === "mock" ? 0 : 500);
-    return observation(false, `입력했습니다: ${text}`);
-  });
-
-tool("phone_swipe", "화면을 민다. 목록을 더 보려면 'up'(아래 내용이 올라옴).", { direction: z.enum(["up", "down", "left", "right"]) }, false,
-  async ({ direction }) => {
-    const screen = await device.observe();
-    if (isAuthScreen(screen)) return { blocked: true, message: "본인 인증 화면에서는 조작하지 않습니다." };
-    await device.swipe(direction);
-    await sleep(device.kind === "mock" ? 0 : 700);
-    return observation(false);
-  });
-
-tool("phone_back", "뒤로 가기.", {}, false,
-  async () => {
-    await device.back();
-    await sleep(device.kind === "mock" ? 0 : 600);
-    return observation(false, "뒤로 갔습니다.");
-  });
-
-tool("phone_wait_for_user", "사용자가 폰에서 직접 해야 하는 일(비밀번호·생체 인증, 잠금 해제)을 마칠 때까지 최대 45초 기다린다. 화면이 바뀌면 바로 돌아온다. 아직이면 사용자에게 알리고 다시 호출한다.",
-  { reason: z.string().describe("사용자에게 부탁할 일") }, true,
-  async ({ reason }) => {
-    const fingerprint = (s: Screen) => `${s.app}|${s.nodes.map((n) => n.label).join("|")}`;
-    const before = fingerprint(await device.observe());
-    const deadline = Date.now() + 45_000;
-    while (Date.now() < deadline) {
-      await sleep(1500);
-      const s = await device.observe();
-      if (fingerprint(s) !== before && !isAuthScreen(s)) return observation(false, "화면이 바뀌었습니다.");
-    }
-    return { waiting: true, message: `아직 사용자가 완료하지 않았습니다 (${reason}). 사용자에게 폰을 확인해 달라고 말하고, 필요하면 다시 호출하세요.` };
   });
 
 export const TOOLS: readonly ToolDef[] = tools;

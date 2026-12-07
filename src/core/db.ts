@@ -128,13 +128,13 @@ export const now = () => new Date().toISOString();
 export const newId = (prefix: string) => `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
 export function tx<T>(fn: () => T): T {
-  db.exec("BEGIN");
+  db.exec("SAVEPOINT ledger_write");
   try {
     const out = fn();
-    db.exec("COMMIT");
+    db.exec("RELEASE ledger_write");
     return out;
   } catch (e) {
-    db.exec("ROLLBACK");
+    db.exec("ROLLBACK TO ledger_write; RELEASE ledger_write");
     throw e;
   }
 }

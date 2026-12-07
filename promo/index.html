@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<title>open-toss promo stage</title>
+<style>
+  /* 홍보 영상 촬영용 무대 (1920x1080). 모든 움직임은 window.seek(초)가 시각 t에서 직접 계산한다 (60fps 촬영 기준).
+     CSS 전환·애니메이션을 쓰지 않으므로 어느 프레임부터 찍어도 결과가 같다. 화면 속 금액은 전부 예시다. */
+  @font-face { font-family: 'Pretendard Variable'; src: url('./fonts/PretendardVariable.woff2') format('woff2'); font-weight: 45 920; }
+  :root { --cream: #f9f4ec; --ink: #17191d; --ink2: #4c5361; --ink3: #8a919e; --brand: #2f6bff; --violet: #7b5cff; --cyan: #19c3ff; --good: #0d8a52; --line: #e6dfd3; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100vh; overflow: hidden; background: var(--cream); }
+  body { font-family: 'Pretendard Variable', -apple-system, 'Apple SD Gothic Neo', sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+  #stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--cream); transform-origin: 0 0; }
+  .scene { position: absolute; inset: 0; display: none; }
+  .abs { position: absolute; left: 0; top: 0; will-change: transform, opacity; }
+  #grain { position: absolute; inset: 0; pointer-events: none; opacity: .11; mix-blend-mode: multiply; z-index: 90; }
+
+  /* 키네틱 타이포 */
+  .kw { position: absolute; left: 0; top: 0; font-weight: 700; font-size: 92px; letter-spacing: -.02em; white-space: nowrap; transform-origin: center; }
+  .kmeasure { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; visibility: hidden; }
+  .kmeasure div { display: flex; gap: 26px; }
+  .kmeasure span { font-weight: 700; font-size: 92px; letter-spacing: -.02em; white-space: nowrap; }
+  .grad { background: linear-gradient(100deg, var(--brand), var(--violet) 55%, var(--cyan)); -webkit-background-clip: text; background-clip: text; color: transparent !important; }
+
+  #bloom { position: absolute; left: 0; top: 0; width: 200px; height: 200px; margin: -100px 0 0 -100px; border-radius: 50%; background: radial-gradient(circle, #19c3ff 0%, #2f6bff 30%, #7b5cff 52%, rgba(123,92,255,.35) 66%, rgba(123,92,255,0) 76%); }
+  .seg span { display: block; }
+  .pchips span { display: inline-block; }
+  /* 로고 */
+  .logo { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+  .logo .icon { position: absolute; left: 960px; top: 430px; width: 220px; height: 220px; margin: -110px 0 0 -110px; }
+  .logo .word { position: absolute; left: 0; width: 1920px; top: 590px; text-align: center; font-size: 118px; font-weight: 800; letter-spacing: -.035em; }
+  .logo .word span { display: inline-block; }
+  .logo .sub { position: absolute; left: 0; width: 1920px; top: 760px; text-align: center; font-size: 34px; font-weight: 500; color: var(--ink2); }
+  .logo .url { position: absolute; left: 0; width: 1920px; top: 824px; text-align: center; font-size: 28px; font-weight: 600; color: var(--brand); letter-spacing: .01em; }
+  .logo .legal { position: absolute; left: 0; width: 1920px; top: 996px; text-align: center; font-size: 24px; color: var(--ink3); }
+
+  /* 프롬프트 장면 */
+  .pbg { position: absolute; inset: -80px; filter: blur(70px); }
+  .pbg i { position: absolute; border-radius: 50%; }
+  .pcam { position: absolute; inset: 0; transform-origin: 0 0; }
+  .pcard { position: absolute; left: 290px; top: 372px; width: 1340px; height: 336px; border-radius: 40px; background: rgba(255,255,255,.34);
+    border: 1.5px solid rgba(255,255,255,.7); box-shadow: 0 40px 90px rgba(10,20,80,.28); padding: 54px 54px 0; }
+  .pinput { height: 116px; border-radius: 58px; background: #fff; display: flex; align-items: center; padding: 0 22px 0 30px; box-shadow: 0 6px 22px rgba(10,20,80,.16); }
+  .porb { width: 54px; height: 54px; border-radius: 50%; background: conic-gradient(from 40deg, var(--brand), var(--cyan), var(--violet), var(--brand)); flex: none; }
+  .ptext { flex: 1; margin-left: 24px; font-size: 44px; font-weight: 500; letter-spacing: -.02em; white-space: nowrap; display: flex; align-items: center; }
+  .ptext .ph { color: #b3b9c4; }
+  .caret { width: 4px; height: 52px; background: var(--brand); margin-left: 4px; border-radius: 2px; }
+  .psend { width: 76px; height: 76px; border-radius: 50%; background: var(--ink); flex: none; display: grid; place-items: center; }
+  .pchips { display: flex; gap: 16px; margin-top: 40px; }
+  .pchips span { font-size: 27px; font-weight: 500; padding: 14px 28px; border-radius: 40px; border: 1.5px solid rgba(255,255,255,.85); color: #fff; background: rgba(255,255,255,.12); }
+  #cursor { position: absolute; left: 0; top: 0; width: 44px; height: 44px; z-index: 60; filter: drop-shadow(0 3px 5px rgba(0,0,0,.35)); display: none; }
+  #wipe { position: absolute; left: 0; top: 0; width: 200px; height: 200px; margin: -100px 0 0 -100px; border-radius: 50%; background: var(--cream); z-index: 50; display: none; }
+
+  /* 답변 장면 공통 */
+  .qpill { position: absolute; left: 120px; top: 84px; display: flex; align-items: center; gap: 18px; font-size: 34px; font-weight: 600; background: #fff; border-radius: 50px; padding: 18px 34px 18px 20px; box-shadow: 0 8px 26px rgba(40,30,10,.1); transform-origin: left center; }
+  .qpill b { width: 44px; height: 44px; border-radius: 50%; background: conic-gradient(from 40deg, var(--brand), var(--cyan), var(--violet), var(--brand)); display: block; }
+  .demo { position: absolute; right: 120px; top: 104px; font-size: 22px; color: var(--ink3); font-weight: 500; }
+  .big { position: absolute; left: 120px; top: 214px; font-size: 54px; font-weight: 600; color: var(--ink2); letter-spacing: -.02em; }
+  .big b { font-size: 150px; font-weight: 800; color: var(--ink); letter-spacing: -.04em; margin: 0 14px 0 0; font-variant-numeric: tabular-nums; }
+  .card { position: absolute; background: #fff; border-radius: 34px; box-shadow: 0 14px 44px rgba(40,30,10,.1); }
+  .tip { position: absolute; display: flex; align-items: center; gap: 18px; font-size: 36px; font-weight: 600; background: var(--ink); color: #fff; padding: 24px 38px; border-radius: 28px; letter-spacing: -.01em; transform-origin: left center; }
+  .tip i { width: 16px; height: 16px; border-radius: 50%; background: var(--cyan); display: block; flex: none; }
+  .row { position: absolute; left: 0; height: 74px; display: flex; align-items: center; font-size: 34px; font-weight: 600; }
+  .row .nm { width: 150px; color: var(--ink2); }
+  .row .bar { height: 46px; border-radius: 14px; background: var(--brand); transform-origin: left center; }
+  .row .val { margin-left: 22px; font-variant-numeric: tabular-nums; }
+  .step { position: absolute; left: 0; white-space: nowrap; display: flex; align-items: center; gap: 24px; font-size: 38px; font-weight: 600; letter-spacing: -.015em; }
+  .step em { font-style: normal; width: 58px; height: 58px; border-radius: 50%; background: var(--brand); color: #fff; display: grid; place-items: center; font-size: 30px; font-weight: 800; flex: none; }
+  .step small { font-size: 28px; color: var(--ink3); font-weight: 500; margin-left: 6px; }
+  .seg { position: absolute; top: 0; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; }
+  .chip { position: absolute; font-size: 34px; font-weight: 700; padding: 20px 36px; border-radius: 60px; background: #fff; box-shadow: 0 10px 30px rgba(40,30,10,.12); white-space: nowrap; }
+  .sticker { position: absolute; font-size: 46px; font-weight: 800; padding: 30px 46px; border-radius: 30px; white-space: nowrap; letter-spacing: -.02em; box-shadow: 0 16px 34px rgba(40,30,10,.2), 0 0 0 8px #fff; }
+  .btn { position: absolute; display: grid; place-items: center; font-size: 38px; font-weight: 700; border-radius: 26px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="scene" id="s-k1"></div>
+  <div class="scene" id="s-k2"></div>
+  <div class="scene" id="s-k3"></div>
+  <div class="scene" id="s-flash"><div id="bloom"></div></div>
+  <div class="scene" id="s-logo"><div class="logo" id="logo"></div></div>
+  <div class="scene" id="s-prompt">
+    <div class="pbg" id="pbg"></div>
+    <div class="pcam" id="pcam">
+      <div class="pcard" id="pcard">
+        <div class="pinput">
+          <div class="porb"></div>
+          <div class="ptext"><span id="ptyped"></span><span class="ph" id="pph">무엇이든 물어보세요</span><span class="caret" id="caret"></span></div>
+          <div class="psend" id="psend"><svg width="34" height="34" viewBox="0 0 24 24"><path d="M12 19V6M6 11l6-6 6 6" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        </div>
+        <div class="pchips"><span>소비 분석</span><span>퇴사 시뮬레이션</span><span>내 집 마련 플랜</span><span>지출 알림</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="scene" id="s-a1"></div>
+  <div class="scene" id="s-a2"></div>
+  <div class="scene" id="s-a3"></div>
+  <div class="scene" id="s-a4"></div>
+  <div class="scene" id="s-k4"></div>
+  <div class="scene" id="s-stick"></div>
+  <div id="wipe"></div>
+  <svg id="cursor" viewBox="0 0 24 24"><path d="M4 2l15 9.2-6.6 1.5 4 7.6-2.7 1.4-4-7.6L5 18.6z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+  <svg id="grain" width="1920" height="1080"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="7"/><feColorMatrix values="0 0 0 0 .35  0 0 0 0 .3  0 0 0 0 .22  0 0 0 .55 0"/></filter><rect width="1920" height="1080" filter="url(#n)"/></svg>
+</div>
+<script>
+// ── 도우미 ──────────────────────────────────────────────
+const $ = (id) => document.getElementById(id);
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, a, d) => clamp((t - a) / d);
+const eIO = (x) => { x = clamp(x); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; }; // 부드럽게 출발·도착
+const eOut = (x) => 1 - Math.pow(1 - clamp(x), 3);
+const eExpo = (x) => { x = clamp(x); return x >= 1 ? 1 : 1 - Math.pow(2, -10 * x); };            // 빠르게 다가가 길게 가라앉음
+const eIn = (x) => Math.pow(clamp(x), 3);
+// 감쇠 스프링: 목표를 2~3% 살짝 넘었다가 가라앉는다 (튀는 느낌 없이 자연스러운 정착)
+const spring = (x) => { x = clamp(x); return x >= 1 ? 1 : 1 - Math.exp(-7 * x) * Math.cos(6.2 * x); };
+const bump = (t, at, d) => { const x = (t - at) / d; return x <= 0 || x >= 1 ? 0 : Math.sin(Math.PI * x); };
+const lerp = (a, b, k) => a + (b - a) * k;
+const won = (n) => Math.round(n).toLocaleString('ko-KR');
+function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+const el = (parent, cls, html = '') => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; parent.appendChild(d); return d; };
+const show = (id, on) => ($(id).style.display = on ? 'block' : 'none');
+const FPS = 60, DT = 1 / FPS;
+
+// ── 장면 시각표(초) ─────────────────────────────────────
+const Q = [
+  { text: '이번 달 소비 내역 분석해 줘', scene: 's-a1', dur: 3.9 },
+  { text: '지금 퇴사하면 몇 년 버틸 수 있어?', scene: 's-a2', dur: 4.0 },
+  { text: '3년 안에 15억 아파트를 사고 싶어', scene: 's-a3', dur: 4.5 },
+  { text: '월 지출이 250만원 넘으면 알려줘', scene: 's-a4', dur: 4.9 },
+];
+const TYPE_CPS = 19;
+const T = {};
+const P = {}, A = {}, K = {};
+let stickers = [], DURATION = 0;
+
+// ── 키네틱 타이포 ───────────────────────────────────────
+// 단어가 흩어진 자리에서 하나씩 떠오르고, 시차를 두고 한 줄로 흘러 모였다가, 다시 시차를 두고 흩어진다.
+function kinetic(sceneId, lines, seed, t0, hold, opt = {}) {
+  const root = $(sceneId), rand = rng(seed);
+  const m = el(root, 'kmeasure', lines.map((l) => `<div>${l.map((w) => `<span>${w}</span>`).join('')}</div>`).join(''));
+  if (opt.size) for (const s of m.querySelectorAll('span')) s.style.fontSize = opt.size + 'px';
+  const words = [];
+  for (const s of m.querySelectorAll('span')) {
+    const r = s.getBoundingClientRect();
+    const w = el(root, 'kw', s.textContent);
+    if (opt.size) w.style.fontSize = opt.size + 'px';
+    const a = rand() * Math.PI * 2, dist = 220 + rand() * 240;
+    words.push({ node: w, fx: r.left, fy: r.top, sx: clamp(r.left + Math.cos(a) * dist, 90, 1480), sy: clamp(r.top + Math.sin(a) * dist * 0.6, 110, 880), rot: (rand() - 0.5) * 10, ph: rand() * 6.28 });
+  }
+  m.remove();
+  const n = words.length, gap = 0.12;
+  const single = n === 1;
+  const alignAt = single ? t0 : t0 + (n - 1) * gap + 0.22, alignDur = single ? 0 : 0.62, stag = 0.035;
+  const outAt = alignAt + alignDur + (n - 1) * stag + hold, outDur = 0.46;
+  return { root, id: sceneId, words, opt, t0, gap, single, alignAt, alignDur, stag, outAt, outDur, end: outAt + outDur + (n - 1) * 0.03 };
+}
+function kineticPose(k, w, i, t) {
+  const a = k.single ? k.t0 : k.t0 + i * k.gap;
+  const al = k.single ? 1 : eExpo(prog(t, k.alignAt + i * k.stag, k.alignDur));
+  const out = eIn(prog(t, k.outAt + i * 0.03, k.outDur));
+  const pop = spring(prog(t, a, 0.55));
+  const drift = (1 - out) * 4 * Math.sin(t * 1.3 + w.ph); // 멈춰 있는 동안에도 아주 살짝 떠 있게
+  const ox = (w.sx - w.fx), oy = (w.sy - w.fy);
+  return {
+    x: lerp(lerp(w.sx, w.fx, al), w.fx + ox * 0.55, out),
+    y: lerp(lerp(w.sy, w.fy, al), w.fy + oy * 0.55 - 30, out) + drift,
+    s: lerp(0.72, 1, pop) * lerp(1, 0.94, out), r: w.rot * (1 - al) + w.rot * 0.5 * out,
+    o: eOut(prog(t, a, 0.22)) * (1 - eIO(prog(t, k.outAt + i * 0.03, k.outDur))), a, al,
+  };
+}
+function drawKinetic(k, t) {
+  const on = t >= k.t0 - 0.05 && t < k.end; show(k.id, on); if (!on) return;
+  let newest = -1; k.words.forEach((_, i) => { if (t >= (k.single ? k.t0 : k.t0 + i * k.gap)) newest = i; });
+  k.words.forEach((w, i) => {
+    const p = kineticPose(k, w, i, t), q = kineticPose(k, w, i, t - DT);
+    // 움직이는 속도에 비례한 흐림으로 잔상을 흉내 낸다
+    const speed = Math.hypot(p.x - q.x, p.y - q.y), blur = Math.min(9, speed * 0.16) + (1 - p.o) * 3;
+    w.node.style.transform = `translate(${p.x.toFixed(2)}px,${p.y.toFixed(2)}px) rotate(${p.r.toFixed(2)}deg) scale(${p.s.toFixed(4)})`;
+    w.node.style.opacity = p.o.toFixed(3);
+    w.node.style.filter = blur > 0.25 ? `blur(${blur.toFixed(2)}px)` : 'none';
+    const isGrad = k.opt.grad === i && t >= k.alignAt + k.alignDur * 0.7;
+    w.node.classList.toggle('grad', isGrad);
+    if (!isGrad) {
+      // 방금 나온 단어의 파란색이 서서히 먹색으로 식는다
+      const heat = i === newest && p.al < 0.5 ? 1 : 1 - eOut(prog(t, p.a + 0.14, 0.3));
+      w.node.style.color = `rgb(${Math.round(lerp(23, 47, heat))},${Math.round(lerp(25, 107, heat))},${Math.round(lerp(29, 255, heat))})`;
+    }
+  });
+}
+
+// ── 로고 ────────────────────────────────────────────────
+function buildLogo() {
+  $('logo').innerHTML = `
+    <svg class="icon" id="lg-icon" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#2f6bff"/>
+      <circle id="lg-ring" cx="32" cy="32" r="13" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-dasharray="81.7" transform="rotate(-90 32 32)"/>
+      <circle id="lg-dot" cx="32" cy="32" r="3.5" fill="#fff"/></svg>
+    <div class="word" id="lg-word">${[...'open-toss'].map((c) => `<span>${c}</span>`).join('')}</div>
+    <div class="sub" id="lg-sub">은행이 API를 열지 않아도, 내 컴퓨터와 내 AI 구독으로.</div>
+    <div class="url" id="lg-url">github.com/suspicious-avocado/open-toss</div>
+    <div class="legal" id="lg-legal">토스·기업은행과 무관한 비공식 오픈소스 프로젝트입니다 · 영상 속 금액은 예시입니다</div>`;
+}
+function drawLogo(t, t0, withText) {
+  const L = t - t0, icon = $('lg-icon');
+  const sp = spring(prog(L, 0, 0.9));
+  icon.style.transform = `translateY(${((1 - eExpo(prog(L, 0, 0.9))) * 46).toFixed(2)}px) scale(${lerp(0.55, 1, sp).toFixed(4)}) rotate(${((1 - eExpo(prog(L, 0, 0.9))) * -24).toFixed(2)}deg)`;
+  icon.style.opacity = eOut(prog(L, 0, 0.3)).toFixed(3);
+  $('lg-ring').setAttribute('stroke-dashoffset', (81.7 * (1 - eIO(prog(L, 0.3, 0.85)))).toFixed(2));
+  $('lg-dot').setAttribute('r', (3.5 * spring(prog(L, 0.95, 0.6))).toFixed(2));
+  [...$('lg-word').children].forEach((s, i) => {
+    const at = 0.95 + i * 0.05, p = eExpo(prog(L, at, 0.75));
+    s.style.transform = `translateY(${((1 - p) * 54).toFixed(2)}px)`;
+    s.style.opacity = eOut(prog(L, at, 0.35)).toFixed(3);
+    s.style.filter = p < 0.98 ? `blur(${((1 - p) * 6).toFixed(2)}px)` : 'none';
+    s.style.color = i > 4 ? 'var(--brand)' : 'var(--ink)';
+  });
+  for (const [id, at] of [['lg-sub', 1.9], ['lg-url', 2.15], ['lg-legal', 2.45]]) {
+    const p = eExpo(prog(L, at, 0.8));
+    $(id).style.opacity = withText ? eOut(prog(L, at, 0.5)).toFixed(3) : '0';
+    $(id).style.transform = `translateY(${((1 - p) * 18).toFixed(2)}px)`;
+  }
+}
+
+// ── 답변 장면 ───────────────────────────────────────────
+const head = (root, q) => { const p = el(root, 'qpill', `<b></b>${q}`); el(root, 'demo', '예시 데이터'); return p; };
+function buildAnswers() {
+  { const r = $('s-a1'); A.a1 = { pill: head(r, Q[0].text), big: el(r, 'big', '이번 달 소비 <b>0</b>만원'), card: el(r, 'card'), rows: [], tip: el(r, 'tip', '<i></i>식비가 지난달보다 18% 늘었어요. 절반이 배달입니다.'), total: 312 };
+    Object.assign(A.a1.card.style, { left: '120px', top: '430px', width: '1180px', height: '470px', padding: '0' });
+    [['주거', 95], ['식비', 78], ['쇼핑', 52], ['교통', 24], ['구독', 11], ['기타', 52]].forEach(([nm, v], i) => {
+      const row = el(A.a1.card, 'row', `<span class="nm">${nm}</span><span class="bar"></span><span class="val">0만</span>`);
+      Object.assign(row.style, { left: '50px', top: 24 + i * 71 + 'px' }); row.querySelector('.bar').style.width = (v / 95) * 760 + 'px';
+      if (i === 1) row.querySelector('.bar').style.background = 'linear-gradient(90deg, var(--brand), var(--violet))';
+      A.a1.rows.push({ row, v }); });
+    Object.assign(A.a1.tip.style, { left: '1350px', top: '560px', width: '450px', whiteSpace: 'normal', lineHeight: '1.4', alignItems: 'flex-start' });
+    A.a1.tip.querySelector('i').style.marginTop = '16px'; }
+  { const r = $('s-a2'); A.a2 = { pill: head(r, Q[1].text), big: el(r, 'big', '지금 퇴사하면 <b>0년 0개월</b>'), card: el(r, 'card'), tip: el(r, 'tip', '<i></i>지출을 15% 줄이면 5개월 더 버팁니다') };
+    Object.assign(A.a2.card.style, { left: '120px', top: '430px', width: '1680px', height: '430px' });
+    A.a2.card.innerHTML = `<svg width="1680" height="430" viewBox="0 0 1680 430">
+      <defs><linearGradient id="ar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f6bff" stop-opacity=".28"/><stop offset="1" stop-color="#2f6bff" stop-opacity="0"/></linearGradient>
+      <clipPath id="rv"><rect id="a2clip" x="0" y="0" width="0" height="430"/></clipPath><clipPath id="rv2"><rect id="a2clip2" x="0" y="0" width="0" height="430"/></clipPath></defs>
+      <text x="70" y="70" font-size="26" fill="#8a919e" font-weight="600">현금성 자산 7,800만원</text>
+      <text id="a2end" x="1610" y="398" font-size="26" fill="#8a919e" font-weight="600" text-anchor="end">31개월 뒤 0원</text>
+      <line x1="70" y1="350" x2="1610" y2="350" stroke="#e6dfd3" stroke-width="2"/>
+      <g clip-path="url(#rv)"><path d="M70 110 L1610 350 L70 350 Z" fill="url(#ar)"/><path d="M70 110 L1610 350" stroke="#2f6bff" stroke-width="7" fill="none" stroke-linecap="round"/></g>
+      <g clip-path="url(#rv2)"><path d="M70 110 L1610 316" stroke="#7b5cff" stroke-width="4" fill="none" stroke-dasharray="4 14" stroke-linecap="round"/></g>
+      <circle id="a2dot" r="15" fill="#fff" stroke="#2f6bff" stroke-width="7" cx="70" cy="110"/></svg>`;
+    Object.assign(A.a2.tip.style, { left: '120px', top: '900px' }); }
+  { const r = $('s-a3'); A.a3 = { pill: head(r, Q[2].text), big: el(r, 'big', '목표 15억까지 <b>0%</b> 준비됨'), bar: el(r, 'card'), steps: [] };
+    Object.assign(A.a3.bar.style, { left: '120px', top: '424px', width: '1680px', height: '104px', overflow: 'hidden', borderRadius: '26px' });
+    A.a3.segs = [['현재 자산 6.5억', 6.5, '#17191d'], ['대출 가능 6.0억', 6.0, '#2f6bff'], ['부족 2.5억', 2.5, '#ff7a59']].map(([nm, v, c]) => { const s = el(A.a3.bar, 'seg', `<span>${nm}</span>`); s.style.background = c; return { s, v }; });
+    const wrap = el(r, 'abs'); Object.assign(wrap.style, { left: '120px', top: '590px' });
+    [['월 450만원 저축', '목표로 저장'], ['추가 소득 월 200만원 만들기', '부족분 채우기'], ['지수 투자 연 4% 수익 가정', '시뮬레이션'], ['매달 달성률 점검, 계획 재조정', '알림 설정']].forEach(([a, b], i) => {
+      const st = el(wrap, 'step', `<em>${i + 1}</em>${a}<small>${b}</small>`); st.style.top = i * 104 + 'px'; A.a3.steps.push(st); }); }
+  { const r = $('s-a4'); A.a4 = { pill: head(r, Q[3].text) };
+    const c = el(r, 'card'); Object.assign(c.style, { left: '120px', top: '250px', width: '900px', height: '600px', padding: '56px 60px' });
+    c.innerHTML = `<div style="font-size:30px;font-weight:700;color:var(--brand)">알림을 만들었어요</div>
+      <div style="font-size:70px;font-weight:800;letter-spacing:-.03em;margin-top:22px;line-height:1.15">월 지출<br>250만원 초과</div>
+      <div style="font-size:34px;color:var(--ink2);font-weight:500;margin-top:24px">새 거래를 수집할 때마다 확인</div>
+      <div style="position:absolute;left:60px;right:60px;top:430px;display:flex;justify-content:space-between;font-size:30px;font-weight:600">
+        <span style="color:var(--ink2)">이번 달 지출</span><span><b id="a4amt" style="font-size:40px;font-weight:800;font-variant-numeric:tabular-nums">0</b>만원 / 250만원</span></div>
+      <div style="position:absolute;left:60px;right:60px;top:498px;height:34px;border-radius:17px;background:#f1ede5;overflow:hidden"><div id="a4bar" style="height:100%;width:100%;border-radius:17px;background:var(--brand);transform-origin:left center"></div></div>`;
+    A.a4.card = c;
+    const ph = el(r, 'card'); Object.assign(ph.style, { left: '1300px', top: '170px', width: '420px', height: '760px', borderRadius: '64px', border: '12px solid var(--ink)', boxShadow: '0 30px 70px rgba(40,30,10,.22)', overflow: 'hidden' });
+    ph.innerHTML = `<div style="position:absolute;left:50%;top:26px;width:120px;height:30px;margin-left:-60px;border-radius:20px;background:var(--ink)"></div>
+      <div style="position:absolute;left:0;right:0;top:330px;text-align:center;font-size:88px;font-weight:300;letter-spacing:-.03em;font-variant-numeric:tabular-nums">9:41</div>
+      <div style="position:absolute;left:0;right:0;top:442px;text-align:center;font-size:24px;color:var(--ink3);font-weight:500">12월 24일 목요일</div>
+      <div id="a4noti" style="position:absolute;left:18px;right:18px;top:84px;padding:20px 22px;border-radius:26px;background:#fff;box-shadow:0 10px 30px rgba(20,30,60,.2);border:1px solid #eee7da">
+        <div style="display:flex;align-items:center;gap:10px;font-size:19px;font-weight:700;color:var(--ink2)"><span style="width:26px;height:26px;border-radius:8px;background:var(--brand);display:block"></span>open-toss<span style="margin-left:auto;font-weight:500;color:var(--ink3)">지금</span></div>
+        <div style="font-size:25px;font-weight:800;margin-top:10px;letter-spacing:-.02em">이번 달 지출이 250만원을 넘었어요</div>
+        <div style="font-size:21px;color:var(--ink2);font-weight:500;margin-top:6px">현재 253만원 · 지난달 같은 날보다 +31만원</div></div>`;
+    A.a4.phone = ph;
+    A.a4.chips = ['3시간마다 자동 수집', '읽기 전용 · 송금 없음', '데이터는 내 컴퓨터에만'].map((txt, i) => { const ch = el(r, 'chip', txt); Object.assign(ch.style, { left: 120 + [0, 372, 762][i] + 'px', top: '900px' }); return ch; }); }
+}
+function drawAnswer(i, t) {
+  const q = Q[i], L = t - q.ans, a = A['a' + (i + 1)], root = $(q.scene);
+  const out = prog(t, q.end - 0.5, 0.5);
+  root.style.opacity = (1 - eIO(out)).toFixed(3);
+  root.style.transform = `translateY(${(-eIn(out) * 34).toFixed(2)}px) scale(${(1 - eIn(out) * 0.015).toFixed(4)})`;
+  root.style.filter = out > 0.02 ? `blur(${(eIn(out) * 7).toFixed(2)}px)` : 'none';
+  // 아래에서 떠오르며 또렷해지는 등장
+  const rise = (node, at, d = 0.85, dy = 30) => { const p = eExpo(prog(L, at, d)); node.style.opacity = eOut(prog(L, at, d * 0.55)).toFixed(3); node.style.transform = `translateY(${((1 - p) * dy).toFixed(2)}px)`; return p; };
+  const pop = (node, at, from = 0.82, d = 0.7) => { node.style.transform = `scale(${lerp(from, 1, spring(prog(L, at, d))).toFixed(4)})`; node.style.opacity = eOut(prog(L, at, 0.28)).toFixed(3); };
+  pop(a.pill, 0.1, 0.86);
+  if (i === 0) {
+    rise(a.big, 0.28); a.big.querySelector('b').textContent = won(a.total * eExpo(prog(L, 0.35, 1.5)));
+    rise(a.card, 0.5);
+    a.rows.forEach(({ row, v }, k) => { const at = 0.72 + k * 0.09, p = eExpo(prog(L, at, 1.05));
+      row.querySelector('.bar').style.transform = `scaleX(${Math.max(0.001, p).toFixed(4)})`;
+      row.querySelector('.val').style.transform = `translateX(${(-(1 - p) * (v / 95) * 760).toFixed(2)}px)`; row.querySelector('.val').textContent = won(v * p) + '만';
+      row.style.opacity = eOut(prog(L, at - 0.05, 0.35)).toFixed(3); });
+    pop(a.tip, 2.0);
+  } else if (i === 1) {
+    rise(a.big, 0.28); const mo = Math.round(31 * eExpo(prog(L, 0.4, 1.7))); a.big.querySelector('b').textContent = `${Math.floor(mo / 12)}년 ${mo % 12}개월`;
+    rise(a.card, 0.5); const d = eIO(prog(L, 0.8, 1.6));
+    $('a2clip').setAttribute('width', (70 + 1560 * d).toFixed(2)); $('a2dot').setAttribute('cx', (70 + 1540 * d).toFixed(2)); $('a2dot').setAttribute('cy', (110 + 240 * d).toFixed(2));
+    $('a2dot').setAttribute('r', (15 * spring(prog(L, 0.7, 0.5))).toFixed(2)); $('a2end').setAttribute('opacity', eOut(prog(L, 2.2, 0.4)).toFixed(3));
+    $('a2clip2').setAttribute('width', (70 + 1560 * eIO(prog(L, 2.5, 0.9))).toFixed(2));
+    pop(a.tip, 2.55);
+  } else if (i === 2) {
+    rise(a.big, 0.28); a.big.querySelector('b').textContent = Math.round(83 * eExpo(prog(L, 0.4, 1.6))) + '%';
+    rise(a.bar, 0.5); let x = 0;
+    a.segs.forEach(({ s, v }, k) => { const w = (v / 15) * 1680 * eExpo(prog(L, 0.72 + k * 0.26, 0.95)); s.style.left = x.toFixed(2) + 'px'; s.style.width = w.toFixed(2) + 'px';
+      s.firstChild.style.opacity = eOut(prog(w, 190, 80)).toFixed(3); x += w; });
+    a.steps.forEach((st, k) => { const at = 1.75 + k * 0.26, p = eExpo(prog(L, at, 0.8)); st.style.opacity = eOut(prog(L, at, 0.4)).toFixed(3); st.style.transform = `translateX(${((1 - p) * -44).toFixed(2)}px)`;
+      st.querySelector('em').style.transform = `scale(${lerp(0.6, 1, spring(prog(L, at + 0.05, 0.6))).toFixed(4)})`; });
+  } else {
+    pop(a.card, 0.3, 0.92, 0.8);
+    // 지출이 차오르다가 기준(250만원)을 넘는 순간 색이 바뀌고, 폰에 알림이 떨어진다
+    const amt = lerp(0, 212, eExpo(prog(L, 0.9, 1.5))) + 41 * eIO(prog(L, 2.75, 0.75));
+    const over = eIO(prog(amt, 249, 3));
+    $('a4amt').textContent = Math.round(amt); $('a4amt').style.color = over > 0.5 ? '#e5484d' : 'var(--ink)';
+    $('a4bar').style.transform = `scaleX(${Math.min(1, amt / 250).toFixed(4)})`;
+    $('a4bar').style.background = `rgb(${Math.round(lerp(47, 229, over))},${Math.round(lerp(107, 72, over))},${Math.round(lerp(255, 77, over))})`;
+    const php = spring(prog(L, 2.1, 1.0)), phe = eExpo(prog(L, 2.1, 1.0));
+    a.phone.style.transform = `translateY(${((1 - phe) * 150).toFixed(2)}px) rotate(${((1 - phe) * 4).toFixed(2)}deg) scale(${lerp(0.94, 1, php).toFixed(4)})`; a.phone.style.opacity = eOut(prog(L, 2.1, 0.4)).toFixed(3);
+    const np = spring(prog(L, 3.5, 0.8)), ne = eExpo(prog(L, 3.5, 0.8));
+    $('a4noti').style.transform = `translateY(${((1 - ne) * -170).toFixed(2)}px) scale(${lerp(0.92, 1, np).toFixed(4)})`; $('a4noti').style.opacity = eOut(prog(L, 3.5, 0.25)).toFixed(3);
+    a.chips.forEach((ch, k) => pop(ch, 2.6 + k * 0.15, 0.8));
+  }
+}
+
+// ── 프롬프트 장면 ───────────────────────────────────────
+function drawPrompt(t) {
+  const qi = Q.findIndex((q) => t >= q.t0 - 0.35 && t < q.ans + 0.55);
+  const cursor = $('cursor'), wipe = $('wipe');
+  show('s-prompt', qi >= 0 && t < Q[qi].ans + 0.06);
+  if (qi < 0) { wipe.style.display = 'none'; return false; }
+  const q = Q[qi], L = t - q.t0;
+  $('pbg').style.opacity = eIO(prog(L, -0.35, 0.6)).toFixed(3);
+  $('pbg').style.transform = `rotate(${(qi * 34 + t * 4).toFixed(3)}deg) scale(1.25)`;
+  const cardP = spring(prog(L, 0, 0.9));
+  $('pcard').style.transform = `translateY(${((1 - eExpo(prog(L, 0, 0.9))) * 40).toFixed(2)}px) scale(${lerp(0.94, 1, cardP).toFixed(4)})`;
+  $('pcard').style.opacity = eOut(prog(L, 0, 0.4)).toFixed(3);
+  [...document.querySelectorAll('.pchips span')].forEach((c, i) => { const p = eExpo(prog(L, 0.3 + i * 0.07, 0.7)); c.style.opacity = eOut(prog(L, 0.3 + i * 0.07, 0.4)).toFixed(3); c.style.transform = `translateY(${((1 - p) * 16).toFixed(2)}px)`; });
+  // 타이핑
+  const frac = clamp((t - q.typeAt) * TYPE_CPS / q.text.length), n = Math.floor(frac * q.text.length + 1e-6);
+  $('ptyped').textContent = q.text.slice(0, n); $('pph').style.display = n ? 'none' : 'inline';
+  $('caret').style.opacity = n > 0 && n < q.text.length ? '1' : (0.5 + 0.5 * Math.cos(t * 6.5)).toFixed(3);
+  // 카메라: 입력창으로 천천히 밀고 들어가 글자를 연속적으로 따라가고, 전송 버튼으로 넘어간다
+  const caretX = P.textX + q.width * eIO(frac) * 0.999;
+  const zk = eIO(prog(t, q.typeAt - 0.45, 1.0)), sk = eIO(prog(t, q.typeEnd + 0.05, 0.85));
+  const z = lerp(lerp(1, 1.42, zk), 1.7, sk);
+  const fx = lerp(lerp(960, Math.max(600, caretX - 60), zk), P.send.x - 170, sk), fy = lerp(540, P.textY + 14, zk);
+  $('pcam').style.transform = `translate(${(960 - fx * z).toFixed(2)}px,${(540 - fy * z).toFixed(2)}px) scale(${z.toFixed(4)})`;
+  // 커서: 완만한 호를 그리며 입력창 → 전송 버튼
+  const toScreen = (p) => ({ x: 960 + (p.x - fx) * z, y: 540 + (p.y - fy) * z });
+  const a = { x: 1180, y: 1150 }, b = toScreen({ x: P.textX + 70, y: P.textY + 46 }), c = toScreen(P.send);
+  const k1 = eIO(prog(L, 0.05, 0.75)), k2 = eIO(prog(t, q.typeEnd + 0.12, 0.62));
+  const cx = lerp(lerp(a.x, b.x, k1), c.x, k2) + Math.sin(Math.PI * k1) * -60, cy = lerp(lerp(a.y, b.y, k1), c.y, k2) + Math.sin(Math.PI * k2) * 34;
+  const press = bump(t, q.click - 0.1, 0.3);
+  cursor.style.display = t < q.click + 0.25 ? 'block' : 'none';
+  cursor.style.opacity = (1 - eIO(prog(t, q.click + 0.08, 0.17))).toFixed(3);
+  cursor.style.transform = `translate(${(cx - 6).toFixed(2)}px,${(cy - 4).toFixed(2)}px) scale(${(1 - 0.12 * press).toFixed(4)})`;
+  $('psend').style.transform = `scale(${(1 - 0.1 * press).toFixed(4)})`;
+  // 전송 클릭이 곧 장면 전환: 버튼에서 크림색 원이 부드럽게 번져 화면을 덮고, 그 아래에서 답변이 떠오른다
+  const wk = prog(t, q.click + 0.02, 0.62);
+  wipe.style.display = wk > 0 ? 'block' : 'none';
+  wipe.style.transform = `translate(${c.x.toFixed(2)}px,${c.y.toFixed(2)}px) scale(${(0.15 + eIO(wk) * 27).toFixed(3)})`;
+  wipe.style.opacity = (1 - eIO(prog(t, q.ans + 0.12, 0.4))).toFixed(3);
+  return true;
+}
+
+// ── 스티커 ──────────────────────────────────────────────
+const STICK = [['API 키 없이', 250, 250, -9, '#2f6bff', '#fff'], ['내 AI 구독 그대로', 760, 190, 5, '#17191d', '#fff'], ['MCP 서버 내장', 1300, 300, -5, '#19c3ff', '#04233a'],
+  ['오픈소스 · MIT', 330, 620, 7, '#ffd84d', '#17191d'], ['3시간마다 자동 수집', 820, 560, -3, '#7b5cff', '#fff'], ['Claude · ChatGPT · Codex', 1010, 800, 4, '#fff', '#17191d']];
+
+function build() {
+  // 시각표: 앞 장면이 흩어지는 동안 다음 장면이 들어오도록 조금씩 겹친다
+  K.k1 = kinetic('s-k1', [['은행이', 'API를', '안', '열어줘도']], 11, 0.2, 0.7);
+  K.k2 = kinetic('s-k2', [['괜찮습니다']], 23, K.k1.outAt + 0.44, 0.85, { size: 120 });
+  K.k3 = kinetic('s-k3', [['내', '컴퓨터가', '직접'], ['읽어오니까요']], 37, K.k2.outAt + 0.4, 0.85, { grad: 2 });
+  T.bloom = K.k3.outAt + 0.12; T.logo1 = T.bloom + 0.42; T.q0 = T.logo1 + 2.7;
+  let cur = T.q0;
+  for (const q of Q) { q.t0 = cur; q.typeAt = cur + 0.85; q.typeEnd = q.typeAt + q.text.length / TYPE_CPS; q.click = q.typeEnd + 0.9; q.ans = q.click + 0.36; q.end = q.ans + q.dur; cur = q.end - 0.2; }
+  T.k4 = Q[3].end - 0.2;
+  K.k4 = kinetic('s-k4', [['어떤', 'AI를', '쓰든'], ['데이터는', '내', '컴퓨터에만']], 51, T.k4, 0.95);
+  T.stick = K.k4.outAt + 0.25; T.logo2 = T.stick + 2.75; T.end = T.logo2 + 4.4; DURATION = T.end;
+  buildLogo(); buildAnswers();
+  [['#2f6bff', 900, -100, -200], ['#7b5cff', 800, 1200, -250], ['#19c3ff', 760, 500, 500], ['#1238c9', 900, 1300, 520], ['#b7a6ff', 600, -150, 600]].forEach(([c, s, x, y]) => {
+    const b = document.createElement('i'); Object.assign(b.style, { background: c, width: s + 'px', height: s + 'px', left: x + 'px', top: y + 'px' }); $('pbg').appendChild(b); });
+  stickers = STICK.map(([txt, x, y, r, bg, fg]) => { const s = el($('s-stick'), 'sticker', txt); Object.assign(s.style, { left: x + 'px', top: y + 'px', background: bg, color: fg }); return { s, r }; });
+  const pr = $('psend').getBoundingClientRect(); P.send = { x: pr.left + pr.width / 2, y: pr.top + pr.height / 2 };
+  const ir = $('ptyped').getBoundingClientRect(); P.textX = ir.left; P.textY = ir.top + 26;
+  for (const q of Q) { $('ptyped').textContent = q.text; q.width = $('ptyped').getBoundingClientRect().width; } $('ptyped').textContent = '';
+}
+
+// 브라우저 확대/축소 배율이 달라도 무대(1920x1080)가 창을 정확히 채우도록 맞춘다
+const fit = () => { $('stage').style.transform = `scale(${(window.innerWidth / 1920).toFixed(6)})`; };
+
+window.seek = async (t) => {
+  fit();
+  // 1) 도입 카피
+  drawKinetic(K.k1, t); drawKinetic(K.k2, t); drawKinetic(K.k3, t);
+  // 2) 번짐: 화면 가운데에서 파란 빛이 퍼졌다가 크림색으로 가라앉으며 로고가 드러난다
+  const bl = t >= T.bloom && t < T.logo1 + 1.1; show('s-flash', bl);
+  if (bl) { const g = eIO(prog(t, T.bloom, 0.6)), f = eIO(prog(t, T.logo1 + 0.05, 0.95));
+    $('bloom').style.transform = `translate(960px,540px) scale(${(0.05 + g * 17).toFixed(3)})`; $('bloom').style.opacity = ((1 - f) * eOut(prog(t, T.bloom, 0.2))).toFixed(3); }
+  // 3) 로고 리빌 (두 번)
+  const lg1 = t >= T.logo1 && t < T.q0 + 0.2, lg2 = t >= T.logo2;
+  show('s-logo', lg1 || lg2);
+  if (lg1) { drawLogo(t, T.logo1, false); const o = prog(t, T.q0 - 0.45, 0.6); $('s-logo').style.opacity = (1 - eIO(o)).toFixed(3); $('s-logo').style.transform = `scale(${(1 + eIn(o) * 0.05).toFixed(4)})`; $('s-logo').style.filter = o > 0.02 ? `blur(${(eIn(o) * 8).toFixed(2)}px)` : 'none'; }
+  if (lg2) { drawLogo(t, T.logo2, true); $('s-logo').style.opacity = '1'; $('s-logo').style.transform = 'none'; $('s-logo').style.filter = 'none'; }
+  // 4) 질문 → 답변
+  const inPrompt = drawPrompt(t);
+  Q.forEach((q, i) => { const on = t >= q.ans && t < q.end; show(q.scene, on); if (on) drawAnswer(i, t); });
+  if (!inPrompt || t >= (Q.find((q) => t >= q.t0 - 0.35 && t < q.ans + 0.55) || {}).click + 0.25) $('cursor').style.display = 'none';
+  // 5) 마무리 카피와 스티커
+  drawKinetic(K.k4, t);
+  const st = t >= T.stick && t < T.logo2 + 0.1; show('s-stick', st);
+  if (st) { const L = t - T.stick, out = prog(L, 2.3, 0.5);
+    stickers.forEach(({ s, r }, i) => { const at = 0.05 + i * 0.16, sp = spring(prog(L, at, 0.85)), ex = eExpo(prog(L, at, 0.85));
+      s.style.opacity = (eOut(prog(L, at, 0.3)) * (1 - eIO(out))).toFixed(3);
+      s.style.transform = `translateY(${((1 - ex) * -34 - eIn(out) * 24).toFixed(2)}px) rotate(${(r + (1 - ex) * 9 + 0.6 * Math.sin(L * 1.4 + i)).toFixed(3)}deg) scale(${(lerp(1.28, 1, sp) * lerp(1, 0.95, eIn(out))).toFixed(4)})`;
+      s.style.filter = out > 0.02 ? `blur(${(eIn(out) * 6).toFixed(2)}px)` : 'none'; }); }
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+};
+
+document.fonts.ready.then(async () => {
+  await document.fonts.load('700 92px "Pretendard Variable"');
+  for (const s of document.querySelectorAll('.scene')) s.style.display = 'block';
+  $('stage').style.transform = 'none'; // 좌표 측정은 배율 1에서
+  build();
+  for (const s of document.querySelectorAll('.scene')) s.style.display = 'none';
+  fit();
+  window.__ready = { duration: DURATION, fps: FPS, frames: Math.round(DURATION * FPS), T, Q: Q.map((q) => [q.t0, q.ans, q.end]) };
+});
+</script>
+</body>
+</html>

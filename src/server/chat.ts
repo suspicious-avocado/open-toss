@@ -1,5 +1,5 @@
 // 채팅 세션 실행기. 에이전트 실행은 요청과 분리된 백그라운드 작업이라
-// 폰 화면이 꺼져 연결이 끊겨도 계속 돌고, 다시 접속하면 진행 중인 답을 이어 받는다.
+// 연결이 끊겨도 답은 서버에서 계속 만들고, 다시 접속하면 진행 중인 답을 이어 받는다.
 import { all, get, run, now, newId } from "../core/db.ts";
 import { ENGINES, type EngineName } from "../agent/engines.ts";
 import type { UiEvent } from "../agent/tools.ts";

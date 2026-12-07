@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.ts";
 import { Icon, Switch } from "./ui.tsx";
 
@@ -11,7 +11,7 @@ const IDEAS = [
   "이번 달 소비가 지난달 같은 기간보다 20% 넘게 많으면 알려 줘",
 ];
 
-export function Alerts({ version, ask, refreshState, pending }: { version: number; ask: (prompt: string, sendNow?: boolean) => void; refreshState: () => void; pending?: ReactNode }) {
+export function Alerts({ version, ask, refreshState }: { version: number; ask: (prompt: string, sendNow?: boolean) => void; refreshState: () => void }) {
   const [notes, setNotes] = useState<Notification[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [error, setError] = useState("");
@@ -33,7 +33,6 @@ export function Alerts({ version, ask, refreshState, pending }: { version: numbe
       </header>
       <div className="scroll">
         {error && <div className="err">{error}</div>}
-        {pending}
         {notes.length > 0 && (
           <div className="card" style={{ paddingBlock: 6 }}>
             {notes.map((n) => (

@@ -20,5 +20,5 @@
 
 - Node.js 24 이상. 서버는 빌드 없이 TypeScript를 바로 실행하므로 `enum`·매개변수 프로퍼티 같은 비삭제 구문을 쓰지 않고, 가져오기 경로에 `.ts` 확장자를 붙입니다.
 - 변경 후 `npm run typecheck && npm test`가 통과해야 합니다. UI를 바꿨으면 `npm run build` 후 `npm run demo`로 확인합니다.
-- 돈이 움직이는 경로(`src/device/guard.ts`, 승인 처리, 폰 도구)를 바꿀 때는 테스트를 함께 추가합니다. 안전장치를 완화하는 변경은 README의 안전장치 절도 고칩니다.
+- 수집기(`src/collect`, `src/connectors/ibk-openbank`)는 로그인을 한 실행 안에서 한 번만 시도하고 계좌번호 전체를 저장하지 않습니다. 그 동작을 바꿀 때는 테스트를 함께 추가하고, README의 수집 절도 고칩니다.
 - 주석과 사용자에게 보이는 글은 한국어로 씁니다.

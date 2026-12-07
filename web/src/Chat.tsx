@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, won, type AppState, type Approval, type Engine, type Message, type Part } from "./api.ts";
+import { api, type AppState, type Engine, type Message, type Part } from "./api.ts";
 import { Icon, Markdown, Sheet } from "./ui.tsx";
 import type { Outbox } from "./App.tsx";
 
@@ -9,9 +9,7 @@ const TOOL_LABEL: Record<string, string> = {
   get_pending_classifications: "분류할 거래 확인", apply_classifications: "거래 자동 분류", set_transaction_category: "분류 변경", add_category: "분류 추가",
   simulate_runway: "생존 기간 계산", simulate_retirement: "은퇴 시뮬레이션", simulate_home_purchase: "주택 구매 시뮬레이션", simulate_goal: "목표 시뮬레이션",
   save_goal: "목표 저장", list_goals: "목표 확인", save_dashboard: "대시보드 만들기", list_dashboards: "대시보드 확인", delete_dashboard: "대시보드 삭제",
-  save_alert: "알림 만들기", list_alerts: "알림 확인", delete_alert: "알림 삭제", request_approval: "승인 요청", finish_execution: "실행 결과 기록",
-  phone_status: "폰 연결 확인", phone_open_toss: "토스 열기", phone_observe: "화면 읽기", phone_tap: "화면 누르기", phone_type: "입력하기",
-  phone_swipe: "화면 넘기기", phone_back: "뒤로 가기", phone_wait_for_user: "폰에서 인증 기다리는 중",
+  save_alert: "알림 만들기", list_alerts: "알림 확인", delete_alert: "알림 삭제",
 };
 const label = (name: string) => TOOL_LABEL[name] ?? name;
 
@@ -19,7 +17,7 @@ const SUGGESTIONS: [string, string][] = [
   ["소비 분석", "이번 달 소비 내역 분석해 줘"],
   ["재무 인사이트", "지금 퇴사하면 몇 년 동안 생활할 수 있을까?"],
   ["목표 플랜", "3년 안에 15억짜리 아파트를 사고 싶어. 계획 세워 줘"],
-  ["실행", "매달 100만원씩 S&P500에 투자하고 싶어"],
+  ["저축 계획", "매달 100만원씩 투자하려면 지금 속도로는 어떤 계획이 필요할까?"],
   ["소득 만들기", "목표 달성에 필요한 추가 소득과 내가 할 수 있는 부업을 제안해 줘"],
 ];
 
@@ -72,7 +70,7 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [messages, liveParts, running]);
 
-  async function send(body: { text?: string; preset?: "sync" }) {
+  async function send(text: string) {
     setError("");
     try {
       let id = sessionId;
@@ -82,11 +80,10 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
         // 새 대화의 이벤트 구독이 붙을 시간을 준다.
         await new Promise((r) => setTimeout(r, 150));
       }
-      const display = body.preset ? "토스에서 내 데이터 가져오기" : body.text!;
-      setMessages((m) => [...m, { id: `local-${Date.now()}`, role: "user", parts: [{ type: "text", text: display }] }]);
+      setMessages((m) => [...m, { id: `local-${Date.now()}`, role: "user", parts: [{ type: "text", text }] }]);
       setRunning(true);
       stick.current = true;
-      await api(`/sessions/${id}/messages`, { body: { ...body, engine: activeEngine } });
+      await api(`/sessions/${id}/messages`, { body: { text, engine: activeEngine } });
     } catch (e) {
       setRunning(false);
       setError((e as Error).message);
@@ -98,7 +95,7 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
   useEffect(() => {
     if (!outbox || outbox.nonce === sent.current || running) return;
     sent.current = outbox.nonce;
-    void send(outbox.preset ? { preset: outbox.preset } : { text: outbox.text });
+    void send(outbox.text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [outbox]);
 
@@ -106,7 +103,7 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
     const text = draft.trim();
     if (!text || running) return;
     setDraft("");
-    void send({ text });
+    void send(text);
   };
 
   const empty = !messages.length && !running;
@@ -127,14 +124,11 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
       }}>
         {empty && (
           <div className="welcome">
-            <h2>무엇이든 물어보세요.<br />실행은 내 폰의 토스가 합니다.</h2>
-            <p>{state?.mode === "mock" ? "지금은 데모 모드입니다. 가짜 폰과 가짜 데이터로 전체 흐름을 체험할 수 있어요." : state?.device.connected ? `${state.device.model ?? "폰"} 연결됨` : "먼저 설정에서 폰을 연결해 주세요."}</p>
-            <button className="btn primary block" style={{ marginTop: 18 }} onClick={() => void send({ preset: "sync" })} disabled={state ? !state.device.connected : false}>
-              토스에서 내 데이터 가져오기
-            </button>
+            <h2>무엇이든 물어보세요.</h2>
+            <p>{state?.mode === "demo" ? "지금은 데모 모드입니다. 가짜 데이터로 분석과 목표를 볼 수 있어요." : collectLine(state)}</p>
             <div className="suggest">
               {SUGGESTIONS.map(([kind, text]) => (
-                <button key={text} onClick={() => void send({ text })}><small>{kind}</small>{text}</button>
+                <button key={text} onClick={() => void send(text)}><small>{kind}</small>{text}</button>
               ))}
             </div>
           </div>
@@ -143,15 +137,6 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
         {running && <MessageView m={{ id: "live", role: "assistant", parts: liveParts }} openBoard={openBoard} live />}
         {error && <div className="err" style={{ marginTop: 14 }}>{error}</div>}
       </div>
-
-      {state?.waitingForAuth && (
-        <div style={{ padding: "0 12px 4px" }}>
-          <div className="banner">
-            <span style={{ flex: 1 }}>폰에서 비밀번호 인증을 기다리고 있어요. (데모에서는 이 버튼이 본인 인증을 대신합니다)</span>
-            <button className="btn small" onClick={async () => { await api("/device/mock-auth", { method: "POST" }); refreshState(); }}>폰에서 인증 완료</button>
-          </div>
-        </div>
-      )}
 
       <div className="composer">
         <textarea
@@ -204,7 +189,7 @@ function MessageView({ m, openBoard, live }: { m: Message; openBoard: (id: strin
       {groups.map((g, i) => {
         if (g.type === "text") return <Markdown key={i} text={g.text} />;
         if (g.type === "tools") return <Activity key={i} items={g.items} active={live && i === groups.length - 1} />;
-        if (g.type === "approval") return <div key={i} style={{ margin: "10px 0" }}><ApprovalCard id={g.approvalId} /></div>;
+        if (g.type === "approval") return <p key={i} className="small muted">이전 대화의 실행 요청입니다. 송금과 주문은 이 앱에서 실행하지 않습니다.</p>;
         if (g.type === "dashboard") {
           return <button key={i} className="link-card" style={{ margin: "10px 0" }} onClick={() => openBoard(g.dashboardId)}><span>📊</span><span>{g.title}</span><span>열기 ›</span></button>;
         }
@@ -231,47 +216,10 @@ function Activity({ items, active }: { items: Extract<Part, { type: "tool" }>[];
   );
 }
 
-const KIND: Record<string, string> = { transfer: "송금", buy: "주식 구매", sell: "주식 판매", savings: "저축·적금", loan: "대출", other: "실행" };
-const STATE: Record<string, string> = { approved: "승인됨 · 실행 중", rejected: "거절함", done: "실행 완료", expired: "승인 시간 만료" };
-
-export function ApprovalCard({ id }: { id: string }) {
-  const [a, setA] = useState<Approval | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const load = useCallback(async () => {
-    const list = await api<Approval[]>("/approvals");
-    setA(list.find((x) => x.id === id) ?? null);
-  }, [id]);
-  useEffect(() => {
-    void load();
-    const t = setInterval(() => void load(), 4000);
-    return () => clearInterval(t);
-  }, [load]);
-  if (!a) return null;
-  const decide = async (approve: boolean) => {
-    setBusy(true); setError("");
-    try { setA(await api(`/approvals/${id}/decision`, { body: { approve } })); }
-    catch (e) { setError((e as Error).message); }
-    setBusy(false);
-  };
-  return (
-    <div className={`approval${a.status === "pending" ? "" : " closed"}`}>
-      <div className="kind">{KIND[a.kind] ?? "실행"} 승인 요청</div>
-      <h3>{a.title}</h3>
-      <dl>
-        {a.amount != null && <><dt>금액</dt><dd>{won(a.amount)}</dd></>}
-        {Object.entries(a.details).filter(([k]) => !(a.amount != null && k === "금액")).map(([k, v]) => <div key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></div>)}
-      </dl>
-      {a.status === "pending" ? (
-        <>
-          <div className="actions">
-            <button className="btn" disabled={busy} onClick={() => void decide(false)}>거절</button>
-            <button className="btn primary" disabled={busy} onClick={() => void decide(true)}>승인하고 실행</button>
-          </div>
-          <p className="small muted" style={{ marginTop: 10 }}>승인해도 마지막 비밀번호·생체 인증은 폰에서 직접 해야 실행됩니다.</p>
-        </>
-      ) : <div className="state">{STATE[a.status]}{a.result ? ` — ${a.result}` : ""}</div>}
-      {error && <div className="err" style={{ marginTop: 10 }}>{error}</div>}
-    </div>
-  );
+function collectLine(state: AppState | null) {
+  const collect = state?.collect;
+  if (!collect?.configured) return "설정에 공동인증서를 두면 기업은행 거래가 자동으로 쌓입니다.";
+  if (collect.state === "running") return "기업은행에서 거래를 수집하는 중입니다.";
+  if (collect.state === "error") return collect.error ?? "마지막 수집에 실패했습니다.";
+  return collect.summary ?? "기업은행 수집이 대기 중입니다.";
 }

@@ -9,12 +9,15 @@ import {
 
 const slug = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 12);
 
-export type AccountInput = { institution?: string; kind: "bank" | "savings" | "securities"; name: string; numberTail?: string; balance: number };
+export type AccountInput = { institution?: string; kind: "bank" | "savings" | "securities" | "loan" | "other"; name: string; numberTail?: string; balance: number };
+export function accountKey(institution: string, name: string, numberTail?: string) {
+  return `acc_${slug(`${institution}|${name}|${numberTail ?? ""}`)}`;
+}
 export function upsertAccounts(items: AccountInput[]) {
   return tx(() =>
     items.map((a) => {
-      const institution = a.institution ?? "토스";
-      const id = `acc_${slug(`${institution}|${a.name}|${a.numberTail ?? ""}`)}`;
+      const institution = a.institution ?? "기타";
+      const id = accountKey(institution, a.name, a.numberTail);
       run(
         `INSERT INTO account (id, institution, kind, name, number_tail, balance, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET balance = excluded.balance, kind = excluded.kind, updated_at = excluded.updated_at`,

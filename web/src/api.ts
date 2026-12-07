@@ -17,18 +17,21 @@ export type Part =
   | { type: "error"; text: string };
 export type Message = { id: string; role: "user" | "assistant"; parts: Part[] };
 export type Engine = "claude" | "codex";
+export type CollectStatus = {
+  state: "idle" | "running" | "ok" | "error";
+  configured: boolean;
+  startedAt: string | null;
+  finishedAt: string | null;
+  summary: string | null;
+  error: string | null;
+  nextAt: string | null;
+};
 export type AppState = {
-  mode: "adb" | "mock";
-  device: { kind: string; connected: boolean; model?: string; detail?: string; tossInstalled?: boolean };
-  waitingForAuth: boolean;
-  settings: { engine: Engine; claudeModel: string; codexModel: string; allowBlindTaps: boolean; externalMcpWrite: boolean };
+  mode: "demo" | "live";
+  collect: CollectStatus;
+  settings: { engine: Engine; claudeModel: string; codexModel: string; externalMcpWrite: boolean };
   externalMcp: { path: string; toolCount: number };
   unread: number;
-  pendingApprovals: number;
-};
-export type Approval = {
-  id: string; kind: string; title: string; details: Record<string, string>; amount: number | null;
-  status: "pending" | "approved" | "rejected" | "done" | "expired"; created_at: string; result: string | null;
 };
 
 const nf = new Intl.NumberFormat("ko-KR");

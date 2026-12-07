@@ -7,14 +7,14 @@ import { all, get, run, DATA_DIR } from "../core/db.ts";
 import * as ledger from "../core/ledger.ts";
 import * as boards from "../core/boards.ts";
 import { handleMcp, toolsFor } from "../agent/mcp.ts";
-import { SYNC_PROMPT } from "../agent/prompt.ts";
 import type { EngineName } from "../agent/engines.ts";
-import { device, DEVICE_MODE, asAdb, asMock } from "../device/index.ts";
-import { findAdb } from "../device/adb.ts";
-import { renderScreen } from "../device/types.ts";
+import { collectStatus, runIbkCollect } from "../collect/run.ts";
+import { startIbkSchedule } from "../collect/schedule.ts";
+import { seedDemoLedger } from "../demo/seed.ts";
 import * as chat from "./chat.ts";
 import { settings, updateSettings } from "./settings.ts";
 
+const DEMO = process.env.OPEN_TOSS_DEMO === "1";
 const PORT = Number(process.env.OPEN_TOSS_PORT ?? 8787);
 const HOST = process.env.OPEN_TOSS_HOST ?? "127.0.0.1";
 const WEB_DIR = resolve(import.meta.dirname, "../../web/dist");
@@ -68,37 +68,24 @@ const route = (method: string, path: string, handler: Handler) =>
 route("GET", "/api/state", async () => {
   const s = settings();
   return {
-    mode: DEVICE_MODE,
-    device: await device.status(),
-    waitingForAuth: asMock()?.waitingForAuth ?? false,
-    settings: { engine: s.engine, claudeModel: s.claudeModel, codexModel: s.codexModel, allowBlindTaps: s.allowBlindTaps, externalMcpWrite: s.externalMcpWrite },
+    mode: DEMO ? "demo" : "live",
+    collect: collectStatus(),
+    settings: { engine: s.engine, claudeModel: s.claudeModel, codexModel: s.codexModel, externalMcpWrite: s.externalMcpWrite },
     externalMcp: { path: `/mcp/${s.token}`, toolCount: toolsFor(s.externalMcpWrite ? "full" : "readonly").length },
     unread: get<{ n: number }>("SELECT COUNT(*) AS n FROM notification WHERE read = 0")!.n,
-    pendingApprovals: get<{ n: number }>("SELECT COUNT(*) AS n FROM approval WHERE status = 'pending'")!.n,
   };
 });
 route("PATCH", "/api/settings", ({ body }) => {
   const s = updateSettings(body);
-  return { engine: s.engine, claudeModel: s.claudeModel, codexModel: s.codexModel, allowBlindTaps: s.allowBlindTaps, externalMcpWrite: s.externalMcpWrite };
+  return { engine: s.engine, claudeModel: s.claudeModel, codexModel: s.codexModel, externalMcpWrite: s.externalMcpWrite };
 });
-
-// ── 폰 ────────────────────────────────────────────────────────────────────
-route("GET", "/api/device/screen", async () => {
-  const screen = await device.observe();
-  return { app: screen.app, text: renderScreen(screen) };
+route("GET", "/api/collect", () => collectStatus());
+route("POST", "/api/collect", () => {
+  if (DEMO) throw new HttpError(400, "데모 모드에서는 수집하지 않습니다.");
+  if (collectStatus().state === "running") return { started: false, collect: collectStatus() };
+  void runIbkCollect({ trigger: "manual" });
+  return { started: true, collect: collectStatus() };
 });
-route("POST", "/api/device/pair", async ({ body }) => {
-  const adb = asAdb();
-  if (!adb) throw new HttpError(400, "데모 모드에서는 폰을 연결하지 않습니다.");
-  if (!findAdb()) throw new HttpError(400, "adb가 없습니다. 터미널에서 `npm run setup:adb`를 먼저 실행하세요.");
-  const host = String(body.host ?? "").trim();
-  if (!/^[\w.:-]+$/.test(host)) throw new HttpError(400, "IP 주소를 확인해 주세요.");
-  const out: string[] = [];
-  if (body.pairPort && body.code) out.push(await adb.pair(host, Number(body.pairPort), String(body.code).trim()));
-  if (body.port) out.push(await adb.connect(host, Number(body.port)));
-  return { output: out.join("\n"), device: await device.status() };
-});
-route("POST", "/api/device/mock-auth", () => ({ ok: asMock()?.completeAuth() ?? false }));
 
 // ── 데이터 ────────────────────────────────────────────────────────────────
 route("GET", "/api/overview", () => ledger.overview());
@@ -134,29 +121,6 @@ route("DELETE", "/api/alerts/:id", ({ params }) => (run("DELETE FROM alert WHERE
 route("GET", "/api/notifications", () => all("SELECT * FROM notification ORDER BY created_at DESC LIMIT 100"));
 route("POST", "/api/notifications/read", () => (run("UPDATE notification SET read = 1 WHERE read = 0"), { ok: true }));
 
-// ── 승인 ──────────────────────────────────────────────────────────────────
-route("GET", "/api/approvals", () => boards.listApprovals().map((a) => ({ ...a, details: JSON.parse(a.details) })));
-route("POST", "/api/approvals/:id/decision", async ({ params, body }) => {
-  const a = boards.decideApproval(params[0], !!body.approve);
-  if (a.session_id) void resumeAfterDecision(a.session_id, a.id, a.title, a.status === "approved");
-  return { ...a, details: JSON.parse(a.details) };
-});
-
-/** 승인·거절 결과를 그 대화의 에이전트에게 알려 이어서 진행하게 한다. */
-async function resumeAfterDecision(sessionId: string, approvalId: string, title: string, approved: boolean) {
-  for (let i = 0; i < 240 && chat.isRunning(sessionId); i++) await new Promise((r) => setTimeout(r, 500));
-  if (chat.isRunning(sessionId)) return;
-  try {
-    chat.send({
-      sessionId, mcpUrl: sessionMcpUrl(sessionId),
-      display: approved ? `승인했어요: ${title}` : `거절했어요: ${title}`,
-      prompt: approved
-        ? `승인됨 (approvalId: ${approvalId}, "${title}"). 승인된 내용 그대로 지금 실행해 줘. 최종 확인 화면이 승인 내용과 다르면 누르지 말고 알려 줘. 승인은 10분간 유효해.`
-        : `거절됨 (approvalId: ${approvalId}, "${title}"). 실행하지 마.`,
-    });
-  } catch { /* 대화가 지워졌거나 다시 실행 중이면 건너뛴다 */ }
-}
-
 // ── 채팅 ──────────────────────────────────────────────────────────────────
 route("GET", "/api/sessions", () => chat.listSessions());
 route("POST", "/api/sessions", ({ body }) => ({ id: chat.createSession(body.engine as EngineName | undefined) }));
@@ -164,11 +128,10 @@ route("GET", "/api/sessions/:id", ({ params }) => ({ messages: chat.sessionMessa
 route("DELETE", "/api/sessions/:id", ({ params }) => (chat.stop(params[0]), run("DELETE FROM chat_session WHERE id = ?", params[0]), { ok: true }));
 route("POST", "/api/sessions/:id/stop", ({ params }) => (chat.stop(params[0]), { ok: true }));
 route("POST", "/api/sessions/:id/messages", ({ params, body }) => {
-  const preset = body.preset === "sync";
-  const text = preset ? "토스에서 내 데이터 가져오기" : String(body.text ?? "").trim();
+  const text = String(body.text ?? "").trim();
   if (!text) throw new HttpError(400, "메시지가 비어 있습니다.");
   const engine = body.engine === "claude" || body.engine === "codex" ? (body.engine as EngineName) : undefined;
-  chat.send({ sessionId: params[0], display: text, prompt: preset ? SYNC_PROMPT : text, engine, mcpUrl: sessionMcpUrl(params[0]) });
+  chat.send({ sessionId: params[0], display: text, prompt: text, engine, mcpUrl: sessionMcpUrl(params[0]) });
   return { ok: true };
 });
 route("GET", "/api/sessions/:id/events", ({ req, res, params }) => {
@@ -255,10 +218,12 @@ const server = createServer(async (req, res) => {
 
 // 알림 조건은 수집 직후 외에도 주기적으로 평가한다 (날짜가 바뀌어 조건이 달라질 수 있으므로).
 setInterval(() => { try { boards.evaluateAlerts(); } catch { /* 다음 주기에 다시 */ } }, 10 * 60_000).unref();
+if (DEMO) seedDemoLedger();
+else if (process.env.OPEN_TOSS_COLLECT !== "off") startIbkSchedule();
 
 server.listen(PORT, HOST, () => {
   const shown = HOST === "0.0.0.0" ? "<이 컴퓨터의 IP>" : HOST;
-  console.log(`\n  open-toss  ·  ${DEVICE_MODE === "mock" ? "데모 모드 (가짜 폰·가짜 데이터)" : "실제 폰 모드 (ADB)"}`);
+  console.log(`\n  open-toss  ·  ${DEMO ? "데모 모드 (가짜 데이터, 수집 없음)" : "기업은행 자동 수집"}`);
   console.log(`  앱 열기      http://${shown === "127.0.0.1" ? "localhost" : shown}:${PORT}/?token=${settings().token}`);
   console.log(`  외부 AI MCP  http://${shown}:${PORT}/mcp/${settings().token}`);
   console.log(`  데이터 폴더  ${DATA_DIR}\n`);

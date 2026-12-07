@@ -18,10 +18,10 @@ type Goal = {
   plan: { title: string; type: string; monthlyAmount?: number; status?: string; detail?: string }[];
 };
 
-const KIND: Record<string, string> = { bank: "입출금", savings: "저축", securities: "증권" };
+const KIND: Record<string, string> = { bank: "입출금", savings: "저축", securities: "증권", other: "기타" };
 const STEP: Record<string, string> = { save: "저축", invest: "투자", loan: "대출", income: "소득", spend: "절감", other: "기타" };
 
-export function Data({ version, ask }: { version: number; ask: (prompt: string, sendNow?: boolean) => void }) {
+export function Data({ version, ask, onChanged, mode }: { version: number; ask: (prompt: string, sendNow?: boolean) => void; onChanged: () => void; mode: "demo" | "live" }) {
   const [o, setO] = useState<Overview | null>(null);
   const [goals, setGoals] = useState<Goal[]>([]);
   const [txns, setTxns] = useState<Txn[]>([]);
@@ -29,6 +29,7 @@ export function Data({ version, ask }: { version: number; ask: (prompt: string, 
   const [filter, setFilter] = useState<{ group?: string; pending?: boolean; q: string }>({ q: "" });
   const [editing, setEditing] = useState<Txn | null>(null);
   const [error, setError] = useState("");
+  const [collectMsg, setCollectMsg] = useState("");
 
   const loadTxns = useCallback(async () => {
     const p = new URLSearchParams({ limit: "120" });
@@ -47,14 +48,21 @@ export function Data({ version, ask }: { version: number; ask: (prompt: string, 
 
   if (error) return <div className="view"><div className="scroll"><div className="err" style={{ marginTop: 16 }}>{error}</div></div></div>;
   if (!o) return <div className="view" />;
-  if (!o.accounts.length) {
+  const assetAccounts = o.accounts.filter((a) => a.kind !== "loan");
+  const collectNow = async () => {
+    setCollectMsg("");
+    try { await api("/collect", { method: "POST" }); setCollectMsg("수집을 시작했습니다."); onChanged(); }
+    catch (e) { setCollectMsg((e as Error).message); }
+  };
+  if (!assetAccounts.length && !o.loans.length) {
     return (
       <div className="view">
         <header className="top"><h1>내 자산</h1></header>
         <div className="empty">
           <h3>아직 가져온 데이터가 없어요</h3>
-          폰의 토스에서 계좌·거래내역·보유종목을 읽어 옵니다.
-          <div><button className="btn primary" onClick={() => ask("__sync__", true)}>토스에서 가져오기</button></div>
+          기업은행 공동인증서로 계좌와 거래를 자동으로 가져옵니다. 설정에서 인증서 위치를 확인하세요.
+          {mode === "live" && <div><button className="btn primary" onClick={() => void collectNow()}>지금 수집</button></div>}
+          {collectMsg && <p className="small" style={{ marginTop: 10 }}>{collectMsg}</p>}
         </div>
       </div>
     );
@@ -65,7 +73,7 @@ export function Data({ version, ask }: { version: number; ask: (prompt: string, 
     <div className="view">
       <header className="top">
         <h1>내 자산</h1>
-        <button className="pill" onClick={() => ask("__sync__", true)}>새로 가져오기</button>
+        {mode === "live" && <button className="pill" onClick={() => void collectNow()}>지금 수집</button>}
       </header>
       <div className="scroll">
         <div className="card">
@@ -77,6 +85,7 @@ export function Data({ version, ask }: { version: number; ask: (prompt: string, 
             <div><div className="k">대출</div><div className="v">{wonShort(o.liabilities)}</div></div>
           </div>
           {o.lastSync && <p className="small muted" style={{ marginTop: 12 }}>마지막 수집 {new Date(o.lastSync.finished_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</p>}
+          {collectMsg && <p className="small" style={{ marginTop: 8 }}>{collectMsg}</p>}
         </div>
 
         {goals.length > 0 && <div className="section-title">목표</div>}
@@ -101,7 +110,7 @@ export function Data({ version, ask }: { version: number; ask: (prompt: string, 
 
         <div className="section-title">계좌</div>
         <div className="card" style={{ paddingBlock: 6 }}>
-          {o.accounts.map((a) => (
+          {assetAccounts.map((a) => (
             <div className="row" key={a.id}>
               <div className="main"><div className="title">{a.name}</div><div className="sub">{a.institution} · {KIND[a.kind] ?? a.kind}{a.number_tail ? ` · ${a.number_tail}` : ""}</div></div>
               <div className="amt">{won(a.balance)}</div>

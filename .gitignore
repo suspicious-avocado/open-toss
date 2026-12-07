@@ -3,3 +3,6 @@ data
 web/dist
 .DS_Store
 *.log
+promo/fonts
+promo/out
+promo/audio

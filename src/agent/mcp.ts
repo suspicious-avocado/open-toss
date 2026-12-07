@@ -7,8 +7,8 @@ import { TOOLS, toContent, type ToolContext } from "./tools.ts";
 export type McpScope = "full" | "readonly";
 
 export function toolsFor(scope: McpScope) {
-  // 읽기 전용 범위에서는 조회·시뮬레이션만 연다. 폰 화면 읽기도 뺀다.
-  return scope === "full" ? TOOLS : TOOLS.filter((t) => t.readOnly && !t.name.startsWith("phone_"));
+  // 읽기 전용 범위에서는 조회·시뮬레이션만 연다.
+  return scope === "full" ? TOOLS : TOOLS.filter((t) => t.readOnly);
 }
 
 export async function handleMcp(req: IncomingMessage, res: ServerResponse, body: unknown, ctx: ToolContext, scope: McpScope) {
