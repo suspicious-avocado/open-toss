@@ -1,0 +1,35 @@
+{
+  "name": "open-toss",
+  "version": "0.1.0",
+  "description": "내 폰의 토스를 AI 에이전트로 다루는 오픈소스 개인 금융 에이전트 (MCP 서버 + 모바일 퍼스트 채팅 UI)",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server/main.ts",
+    "demo": "OPEN_TOSS_DEVICE=mock OPEN_TOSS_DATA=./data/demo node --disable-warning=ExperimentalWarning src/server/main.ts",
+    "build": "vite build",
+    "dev:web": "vite",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p web",
+    "setup:adb": "node scripts/setup-adb.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.337",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@openai/codex-sdk": "^0.174.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}
