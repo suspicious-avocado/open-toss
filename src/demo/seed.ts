@@ -22,6 +22,9 @@ const MONTHLY: [number, string, number][] = [
   [5, "SKT 통신요금", -69_000], [10, "넷플릭스", -17_000], [12, "유튜브프리미엄", -14_900], [15, "Claude 구독", -29_000],
   [14, "카드 결제대금", -412_000], [20, "삼성화재 보험료", -87_300], [28, "증권 입금", -500_000], [18, "한국전력 전기요금", -38_200],
 ];
+// 카드로 긁는 가맹점 → 아래 CARDS의 몇 번째 카드인지. 나머지는 통장에서 바로 빠진다.
+const ON_CARD: Record<string, number> = { "배달의민족": 0, "쿠팡이츠": 0, "카카오T택시": 0, "CGV 강남": 0, "올리브영 강남점": 1, "무신사": 1 };
+const CARDS = [{ name: "데모카드 M", numberTail: "4242" }, { name: "데모카드 ZERO", numberTail: "7781" }, { name: "데모 체크카드", numberTail: "3305" }];
 
 /** 계좌가 없을 때만 같은 가짜 데이터를 채운다. */
 export function seedDemoLedger() {
@@ -31,6 +34,7 @@ export function seedDemoLedger() {
   const end = new Date(Date.UTC(2026, 11, 5));
   const raw: { at: string; amount: number; desc: string }[] = [];
   const saving: { at: string; amount: number; desc: string }[] = [];
+  const carded: { occurredAt: string; amount: number; description: string }[][] = CARDS.map(() => []);
   for (let d = days; d >= 0; d--) {
     const day = new Date(end.getTime() - d * 86400_000);
     const ymd = day.toISOString().slice(0, 10);
@@ -41,7 +45,10 @@ export function seedDemoLedger() {
       if (desc === "모으기") saving.push({ at: at(9, 5), amount: -amount, desc: "모으기 입금" });
     }
     for (const [desc, min, max, p] of SPEND) {
-      if (rand() < p) raw.push({ at: at(8 + Math.floor(rand() * 14), Math.floor(rand() * 60)), amount: -Math.round((min + rand() * (max - min)) / 100) * 100, desc });
+      if (rand() >= p) continue;
+      const item = { at: at(8 + Math.floor(rand() * 14), Math.floor(rand() * 60)), amount: -Math.round((min + rand() * (max - min)) / 100) * 100, desc };
+      if (desc in ON_CARD) carded[ON_CARD[desc]].push({ occurredAt: item.at, amount: item.amount, description: desc });
+      else raw.push(item);
     }
   }
   const withBalance = (items: typeof raw, opening: number) => {
@@ -57,6 +64,9 @@ export function seedDemoLedger() {
   ]);
   upsertTransactions(bank.id, main);
   upsertTransactions(savings.id, save);
+  // 카드는 승인 내역만 쌓고 잔액은 0으로 둔다 (실제 수집과 같다). 마지막 카드는 쓴 적이 없는 카드.
+  const cards = upsertAccounts(CARDS.map((c) => ({ institution: "데모카드", kind: "card" as const, ...c, balance: 0 })));
+  cards.forEach((card, i) => upsertTransactions(card.id, carded[i]));
   replaceHoldings(securities.id, [
     { symbol: "360750", name: "TIGER 미국S&P500", quantity: 310, avgPrice: 18_920, currentPrice: 21_450, value: 310 * 21_450 },
     { symbol: "005930", name: "삼성전자", quantity: 42, avgPrice: 71_500, currentPrice: 78_300, value: 42 * 78_300 },

@@ -249,6 +249,8 @@ route("GET", "/api/transactions", ({ url }) => {
   const params: (string | number)[] = [];
   if (q.get("month")) { where.push("month = ?"); params.push(q.get("month")!); }
   if (q.get("group")) { where.push("category_group = ?"); params.push(q.get("group")!); }
+  if (q.get("kind")) { where.push("account_kind = ?"); params.push(q.get("kind")!); }
+  if (q.get("account")) { where.push("account_id = ?"); params.push(q.get("account")!); }
   if (q.get("pending") === "1") where.push("category_source = 'pending'");
   if (q.get("q")) { where.push("description LIKE ?"); params.push(`%${q.get("q")}%`); }
   const limit = Math.min(300, Number(q.get("limit") ?? 100));
@@ -256,6 +258,11 @@ route("GET", "/api/transactions", ({ url }) => {
     `SELECT id, occurred_at, amount, description, account, category_id, category, category_group, category_kind, category_source
      FROM v_txn ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY occurred_at DESC LIMIT ?`, ...params, limit,
   );
+});
+// 카드 상세: 카드별로 그 달에 쓴 돈. 달을 주지 않으면 이번 달.
+route("GET", "/api/cards", ({ url }) => {
+  const month = url.searchParams.get("month") ?? "";
+  return ledger.cardUsage(/^\d{4}-\d{2}$/.test(month) ? month : undefined);
 });
 route("PATCH", "/api/transactions/:id", ({ params, body }) => {
   ledger.setCategoryByUser(params[0], String(body.categoryId));

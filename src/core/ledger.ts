@@ -226,6 +226,36 @@ export function applyClassifications(items: { txnId: string; choices: Choice[] }
   return summary;
 }
 
+export type CardUsage = {
+  month: string; total: number;
+  cards: { id: string; institution: string; name: string; number_tail: string | null; amount: number; count: number }[];
+  monthly: { month: string; amount: number }[];
+};
+const CARD_MONTHS = 6;
+/**
+ * 카드별로 한 달에 쓴 돈(승인에서 취소를 뺀 값)과 이번 달까지 여섯 달의 카드값.
+ * 분류와 상관없이 카드 승인만 더한다. 승인이 없는 카드는 0원으로 나온다.
+ */
+export function cardUsage(month = today().slice(0, 7)): CardUsage {
+  const cards = all<CardUsage["cards"][number]>(
+    `SELECT a.id, a.institution, a.name, a.number_tail, COALESCE(SUM(-t.amount), 0) AS amount, COUNT(t.id) AS count
+     FROM account a LEFT JOIN txn t ON t.account_id = a.id AND substr(t.occurred_at, 1, 7) = ?
+     WHERE a.kind = 'card' GROUP BY a.id ORDER BY amount DESC, a.name, a.number_tail`, month,
+  );
+  const [year, monthNo] = today().slice(0, 7).split("-").map(Number);
+  const months = Array.from({ length: CARD_MONTHS }, (_, i) => new Date(Date.UTC(year, monthNo - CARD_MONTHS + i, 1)).toISOString().slice(0, 7));
+  const byMonth = new Map(all<{ month: string; amount: number }>(
+    `SELECT substr(t.occurred_at, 1, 7) AS month, SUM(-t.amount) AS amount FROM txn t JOIN account a ON a.id = t.account_id
+     WHERE a.kind = 'card' AND substr(t.occurred_at, 1, 7) >= ? GROUP BY month`, months[0],
+  ).map((r) => [r.month, r.amount]));
+  // 카드를 쓰기 전의 빈 달은 보여 주지 않는다.
+  const first = months.findIndex((m) => byMonth.has(m));
+  return {
+    month, total: cards.reduce((sum, c) => sum + c.amount, 0), cards,
+    monthly: first < 0 ? [] : months.slice(first).map((m) => ({ month: m, amount: byMonth.get(m) ?? 0 })),
+  };
+}
+
 export function overview() {
   const accounts = all("SELECT id, institution, kind, name, number_tail, balance, updated_at FROM account ORDER BY kind, name");
   const holdings = all("SELECT h.*, a.name AS account FROM holding h JOIN account a ON a.id = h.account_id ORDER BY value DESC");
@@ -245,7 +275,7 @@ export function overview() {
   )!;
   const lastSync = get<{ finished_at: string; summary: string }>("SELECT finished_at, summary FROM sync_run ORDER BY finished_at DESC LIMIT 1");
   return {
-    networth: n.cash + n.investments + n.property - n.liabilities, ...n, accounts, holdings, loans, assets: listAssets(), month, monthly, byCategory,
+    networth: n.cash + n.investments + n.property - n.liabilities, ...n, accounts, holdings, loans, assets: listAssets(), month, monthly, byCategory, cardUsage: cardUsage(month),
     txnCount: counts.txns, pendingCount: counts.pending, lastSync: lastSync ?? null,
   };
 }

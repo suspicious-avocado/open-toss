@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, won, wonShort } from "./api.ts";
 import { Assets, type AssetItem, type SectionId } from "./Assets.tsx";
 import { BellButton } from "./Bell.tsx";
+import { Cards, type CardUsage } from "./Cards.tsx";
 import { Avatar, CountUp, HBars, Icon, SeriesChart, Sheet, Skeleton } from "./ui.tsx";
 
 export type Overview = {
@@ -12,6 +13,7 @@ export type Overview = {
   loans: { id: string; name: string; balance: number; rate: number | null }[];
   monthly: { month: string; spend: number; income: number }[];
   byCategory: { name: string; amount: number }[];
+  cardUsage: CardUsage;
   txnCount: number; pendingCount: number; lastSync: { finished_at: string; summary: string } | null;
 };
 type Txn = { id: string; occurred_at: string; amount: number; description: string; account: string; category_id: string; category: string; category_group: string; category_source: string };
@@ -21,7 +23,7 @@ type Goal = {
   plan: { title: string; type: string; monthlyAmount?: number; status?: string; detail?: string }[];
 };
 
-const KIND: Record<string, string> = { bank: "입출금", savings: "저축", securities: "증권", card: "카드", other: "기타" };
+const KIND: Record<string, string> = { bank: "입출금", savings: "저축", securities: "증권", other: "기타" };
 const TXN_PAGE = 30;
 const STEP: Record<string, string> = { save: "저축", invest: "투자", loan: "대출", income: "소득", spend: "절감", other: "기타" };
 
@@ -36,11 +38,11 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
   const [collectMsg, setCollectMsg] = useState("");
   const [shown, setShown] = useState(TXN_PAGE);
   const [classifyMsg, setClassifyMsg] = useState("");
-  // 자산 상세 화면. 열려 있으면 어느 구역부터 보여 줄지 담는다 ("all"은 맨 위부터).
-  const [detail, setDetail] = useState<SectionId | "all" | null>(null);
-  const openDetail = (section: SectionId | "all") => {
+  // 상세 화면. 자산 상세는 어느 구역부터 보여 줄지 담고("all"은 맨 위부터), 카드 상세는 "cards".
+  const [detail, setDetail] = useState<SectionId | "all" | "cards" | null>(null);
+  const openDetail = (section: SectionId | "all" | "cards") => {
     // 폰의 뒤로 가기로 상세 화면만 닫히도록 방문 기록을 한 칸 쌓는다.
-    history.pushState({ ot: "assets" }, "");
+    history.pushState({ ot: section === "cards" ? "cards" : "assets" }, "");
     setDetail(section);
   };
   useEffect(() => {
@@ -68,14 +70,17 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
 
   if (error) return <div className="view"><div className="scroll"><div className="err" style={{ marginTop: 16 }}>{error}</div></div></div>;
   if (!o) return <Skeleton title="내 자산" />;
+  if (detail === "cards") return <Cards initial={o.cardUsage} version={version} onBack={() => history.back()} />;
   if (detail) return <Assets o={o} start={detail === "all" ? null : detail} onBack={() => history.back()} onChanged={onChanged} />;
-  const assetAccounts = o.accounts.filter((a) => a.kind !== "loan");
+  // 카드는 자산이 아니라 쓴 돈이므로 계좌 목록에 섞지 않고, 아래 "카드값" 줄과 카드 상세에서 따로 보여 준다.
+  const assetAccounts = o.accounts.filter((a) => a.kind !== "loan" && a.kind !== "card");
+  const cards = o.cardUsage.cards;
   const collectNow = async () => {
     setCollectMsg("");
     try { await api("/collect", { method: "POST" }); setCollectMsg("수집을 시작했습니다."); onChanged(); }
     catch (e) { setCollectMsg((e as Error).message); }
   };
-  if (!assetAccounts.length && !o.loans.length) {
+  if (!assetAccounts.length && !cards.length && !o.loans.length) {
     return (
       <div className="view">
         <header className="top"><h1>내 자산</h1><BellButton /></header>
@@ -116,12 +121,10 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
         <div className="card list">
           {assetAccounts.map((a) => (
             <div className="row money" key={a.id}>
-              <Avatar name={a.institution} icon={a.kind === "card" ? <Icon.card /> : undefined} />
+              <Avatar name={a.institution} />
               <div className="main">
-                <div className="title">{a.kind === "card" ? a.name : won(a.balance)}</div>
-                <div className="sub">{a.kind === "card"
-                  ? `카드${a.number_tail ? ` · ${a.number_tail}` : ""}`
-                  : `${a.name} · ${KIND[a.kind] ?? a.kind}${a.number_tail ? ` · ${a.number_tail}` : ""}`}</div>
+                <div className="title">{won(a.balance)}</div>
+                <div className="sub">{a.name} · {KIND[a.kind] ?? a.kind}{a.number_tail ? ` · ${a.number_tail}` : ""}</div>
               </div>
             </div>
           ))}
@@ -140,16 +143,26 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
           </div>
         </div>
 
-        {thisMonth && (
+        {(thisMonth || cards.length > 0) && (
           <div className="card list">
-            <div className="row money">
-              <div className="main"><div className="title">{won(thisMonth.spend)}</div><div className="sub">{monthNo}월에 쓴 돈</div></div>
-              <button className="btn small" onClick={() => ask("이번 달 소비 내역 분석해 줘", true)}>분석</button>
-            </div>
-            <div className="row money">
-              <div className="main"><div className="title">{won(thisMonth.income)}</div><div className="sub">{monthNo}월에 들어온 돈</div></div>
-              <button className="btn small" onClick={() => txnTop.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>내역</button>
-            </div>
+            {thisMonth && (
+              <div className="row money">
+                <div className="main"><div className="title">{won(thisMonth.spend)}</div><div className="sub">{monthNo}월에 쓴 돈</div></div>
+                <button className="btn small" onClick={() => ask("이번 달 소비 내역 분석해 줘", true)}>분석</button>
+              </div>
+            )}
+            {cards.length > 0 && (
+              <div className="row money">
+                <div className="main"><div className="title">{won(o.cardUsage.total)}</div><div className="sub">{monthNo}월 카드값 · 카드 {cards.length}개</div></div>
+                <button className="btn small" onClick={() => openDetail("cards")}>내역</button>
+              </div>
+            )}
+            {thisMonth && (
+              <div className="row money">
+                <div className="main"><div className="title">{won(thisMonth.income)}</div><div className="sub">{monthNo}월에 들어온 돈</div></div>
+                <button className="btn small" onClick={() => txnTop.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>내역</button>
+              </div>
+            )}
           </div>
         )}
 

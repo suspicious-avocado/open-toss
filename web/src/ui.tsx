@@ -1,5 +1,5 @@
 // 공용 UI 조각: 아이콘, 시트, 스위치, 마크다운, 차트.
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { num, won, wonShort } from "./api.ts";
 
 const I = (d: string) => () => (
@@ -194,9 +194,12 @@ export const fmt = (v: number, f: Fmt, short = false) =>
 type Point = { label: string; value: number };
 
 /** 세로 막대(시간 흐름·소수 항목) 또는 선. 한 계열만 그리므로 범례 없이 제목이 계열을 설명한다. */
-export function SeriesChart({ data, kind, format }: { data: Point[]; kind: "bar" | "line"; format?: Fmt }) {
+export function SeriesChart({ data, kind, format, picked, onPick }: { data: Point[]; kind: "bar" | "line"; format?: Fmt; picked?: string; onPick?: (label: string) => void }) {
   const [hover, setHover] = useState<number | null>(null);
   if (!data.length) return <p className="muted small">표시할 데이터가 없습니다.</p>;
+  // 고를 수 있는 차트(onPick)는 고른 항목만 진하게 둔다. 손을 올리면 그 항목이 먼저다.
+  const pickedAt = data.findIndex((d) => d.label === picked);
+  const lit = hover ?? (pickedAt >= 0 ? pickedAt : null);
   const W = 320, H = 150, padL = 4, padR = 4, padT = 10, padB = 22;
   const max = Math.max(...data.map((d) => d.value), 0) || 1;
   const min = Math.min(...data.map((d) => d.value), 0);
@@ -213,7 +216,7 @@ export function SeriesChart({ data, kind, format }: { data: Point[]; kind: "bar"
           {data[hover].label} · {fmt(data[hover].value, format)}
         </div>
       )}
-      <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={data.map((d) => `${d.label} ${fmt(d.value, format)}`).join(", ")}>
+      <svg className="chart" viewBox={`0 0 ${W} ${H}`} role={onPick ? "group" : "img"} aria-label={onPick ? undefined : data.map((d) => `${d.label} ${fmt(d.value, format)}`).join(", ")}>
         <line className="grid" x1={padL} x2={W - padR} y1={y(0)} y2={y(0)} />
         <text x={padL} y={padT + 2}>{fmt(max, format, true)}</text>
         {kind === "line" && <polyline className="line" pathLength={1} points={data.map((d, i) => `${x(i)},${y(d.value)}`).join(" ")} />}
@@ -222,10 +225,14 @@ export function SeriesChart({ data, kind, format }: { data: Point[]; kind: "bar"
           return (
             <g key={i}>
               {kind === "bar"
-                ? <path className={`bar${hover !== null && hover !== i ? " dim" : ""}`} d={roundedTop(x(i) - barW / 2, top, barW, h, d.value >= 0)} />
+                ? <path className={`bar${lit !== null && lit !== i ? " dim" : ""}`} d={roundedTop(x(i) - barW / 2, top, barW, h, d.value >= 0)} />
                 : (hover === i || data.length <= 12) && <circle className="pt" cx={x(i)} cy={y(d.value)} r={hover === i ? 5 : 3.5} />}
               {i % every === 0 && <text x={x(i)} y={H - 6} textAnchor="middle">{shortLabel(d.label)}</text>}
-              <rect x={padL + step * i} y={0} width={step} height={H} fill="transparent" onPointerEnter={() => setHover(i)} onPointerDown={() => setHover(i)} />
+              <rect x={padL + step * i} y={0} width={step} height={H} fill="transparent" onPointerEnter={() => setHover(i)} onPointerDown={() => setHover(i)}
+                {...(onPick && {
+                  className: "pick", role: "button", tabIndex: 0, "aria-pressed": pickedAt === i, "aria-label": `${shortLabel(d.label)} ${fmt(d.value, format)}`,
+                  onClick: () => onPick(d.label), onKeyDown: (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(d.label); } },
+                })} />
             </g>
           );
         })}

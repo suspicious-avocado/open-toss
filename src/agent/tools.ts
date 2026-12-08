@@ -30,7 +30,7 @@ const tool = <S extends z.ZodRawShape>(
 ) => tools.push({ name, description, schema, readOnly, handler });
 
 // ── 데이터 조회 ───────────────────────────────────────────────────────────
-tool("finance_overview", "현재 재무 요약: 순자산, 계좌 잔액, 보유종목, 대출, 최근 6개월 소비·소득, 이번 달 분류별 소비, 마지막 수집 시각. 재무 질문에는 먼저 이것을 본다.", {}, true,
+tool("finance_overview", "현재 재무 요약: 순자산, 계좌 잔액, 보유종목, 대출, 최근 6개월 소비·소득, 이번 달 분류별 소비, 이번 달 카드별 사용액(cardUsage), 마지막 수집 시각. 재무 질문에는 먼저 이것을 본다.", {}, true,
   async () => ledger.overview());
 
 tool("describe_data", "저장된 데이터의 구조(테이블·뷰·관계)와 분류 트리를 돌려준다. query_data로 SQL을 쓰기 전에 본다.", {}, true,

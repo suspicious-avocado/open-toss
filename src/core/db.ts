@@ -122,7 +122,7 @@ SELECT t.id, t.occurred_at, substr(t.occurred_at, 1, 10) AS date, substr(t.occur
        t.amount, CASE WHEN t.amount < 0 THEN -t.amount ELSE 0 END AS spend,
        CASE WHEN t.amount > 0 THEN t.amount ELSE 0 END AS income_amount,
        t.description, t.counterparty, t.balance_after, t.memo,
-       a.name AS account, a.kind AS account_kind,
+       t.account_id, a.name AS account, a.kind AS account_kind,
        c.id AS category_id, c.name AS category, c.kind AS category_kind,
        COALESCE(p.name, c.name) AS category_group, t.category_source
 FROM txn t JOIN account a ON a.id = t.account_id
@@ -213,7 +213,7 @@ export const SCHEMA_DOC = `
 - agent_run(id, kind[chat|job], job, status, title, summary, tool_calls, created_at, finished_at) — 에이전트 실행 기록
 
 분석용 뷰 (가급적 이 뷰를 쓴다)
-- v_txn: id, occurred_at, date, month('YYYY-MM'), amount, spend(출금 양수), income_amount, description, counterparty, account, account_kind, category_id, category, category_kind, category_group(상위 분류명), category_source
+- v_txn: id, occurred_at, date, month('YYYY-MM'), amount, spend(출금 양수), income_amount, description, counterparty, account_id, account, account_kind, category_id, category, category_kind, category_group(상위 분류명), category_source
 - v_spending: v_txn 중 실제 소비만 (출금이면서 expense/pending). 소비 분석은 반드시 이 뷰로.
 - v_networth: cash, investments, liabilities, property (현재 시점 1행). 순자산 = cash + investments + property - liabilities
 `;

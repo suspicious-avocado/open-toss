@@ -204,6 +204,8 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size:
 .chart .bar { fill: var(--chart); } .chart .bar.dim { fill: var(--chart-soft); }
 .chart .line { fill: none; stroke: var(--chart); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .pt { fill: var(--chart); stroke: var(--card); stroke-width: 2; }
+.chart .pick { cursor: pointer; outline: none; }
+.chart .pick:focus-visible { stroke: var(--brand); stroke-width: 2; }
 .chart-wrap { position: relative; }
 .tip { position: absolute; top: -4px; transform: translate(-50%, -100%); background: var(--ink); color: var(--card); font-size: 12px; font-weight: 600; padding: 6px 10px; border-radius: 8px; white-space: nowrap; pointer-events: none; z-index: 2; }
 .hbar { display: grid; grid-template-columns: minmax(64px, auto) 1fr auto; gap: 12px; align-items: center; padding: 8px 0; font-size: 14px; width: 100%; text-align: left; }

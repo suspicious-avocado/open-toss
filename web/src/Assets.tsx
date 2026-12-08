@@ -6,7 +6,7 @@ import { Avatar, CountUp, Icon, Sheet } from "./ui.tsx";
 export type AssetKind = "real_estate" | "car" | "other";
 export type Tenure = "own" | "jeonse" | "monthly";
 export type AssetItem = { id: string; kind: AssetKind; name: string; value: number; tenure: Tenure | null; memo: string | null };
-export type SectionId = "accounts" | "cards" | "loans" | "invest" | AssetKind;
+export type SectionId = "accounts" | "loans" | "invest" | AssetKind;
 
 const ACCOUNT_KIND: Record<string, string> = { bank: "입출금", savings: "저축", securities: "증권", other: "기타" };
 const TENURE: Record<Tenure, string> = { own: "내 집", jeonse: "전세", monthly: "월세" };
@@ -35,11 +35,10 @@ export function Assets({ o, start, onBack, onChanged }: { o: Overview; start: Se
   const jumping = useRef(false);
 
   const bank = o.accounts.filter((a) => a.kind !== "card" && a.kind !== "loan" && a.kind !== "securities");
-  const cards = o.accounts.filter((a) => a.kind === "card");
   const brokerage = o.accounts.filter((a) => a.kind === "securities");
   const manual = (kind: AssetKind) => (o.assets ?? []).filter((a) => a.kind === kind);
   const sections: [SectionId, string][] = [
-    ["accounts", "계좌"], ...(cards.length ? [["cards", "카드"] as [SectionId, string]] : []), ["loans", "대출"], ["invest", "투자"],
+    ["accounts", "계좌"], ["loans", "대출"], ["invest", "투자"],
     ["real_estate", "부동산"], ["car", "자동차"], ["other", "기타"],
   ];
   const assetTotal = o.cash + o.investments + (o.property ?? 0);
@@ -97,18 +96,6 @@ export function Assets({ o, start, onBack, onChanged }: { o: Overview; start: Se
             </div>
           ))}
         </section>
-
-        {cards.length > 0 && (
-          <section className="card list" data-section="cards">
-            <div className="card-title">카드<span className="more">{cards.length}개</span></div>
-            {cards.map((a) => (
-              <div className="row" key={a.id}>
-                <Avatar name={a.institution} icon={<Icon.card />} />
-                <div className="main"><div className="title">{a.name}</div><div className="sub">{a.institution}{a.number_tail ? ` · ${a.number_tail}` : ""}</div></div>
-              </div>
-            ))}
-          </section>
-        )}
 
         <section className="card list" data-section="loans">
           <div className="card-title">대출<span className="more">{o.loans.length ? `${o.loans.length}개 · ${wonShort(o.liabilities)}` : "없음"}</span></div>
