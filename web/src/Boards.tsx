@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api.ts";
-import { Icon, Widget, type WidgetData } from "./ui.tsx";
+import { Avatar, Icon, Widget, type WidgetData } from "./ui.tsx";
+import { BellButton } from "./Bell.tsx";
 import { Empty } from "./Data.tsx";
 
 type BoardRef = { id: string; title: string; widgetCount: number };
@@ -39,7 +40,7 @@ export function Boards({ version, openId, setOpenId, ask }: { version: number; o
         </header>
         <div className="scroll">
           {board?.widgets.map((w, i) => <Widget key={i} w={w} />)}
-          {board && <button className="btn block" style={{ marginTop: 16 }} onClick={() => ask(`"${board.title}" 대시보드를 고치고 싶어: `)}>채팅으로 고치기</button>}
+          {board && <button className="btn weak block" style={{ marginTop: 16 }} onClick={() => ask(`"${board.title}" 대시보드를 고치고 싶어: `)}>채팅으로 고치기</button>}
         </div>
       </div>
     );
@@ -49,6 +50,7 @@ export function Boards({ version, openId, setOpenId, ask }: { version: number; o
       <header className="top">
         <h1>보드</h1>
         <button className="icon-btn" aria-label="새 대시보드" onClick={() => ask("이런 대시보드를 만들어 줘: ")}><Icon.plus /></button>
+        <BellButton />
       </header>
       <div className="scroll">
         {error && <div className="err">{error}</div>}
@@ -56,11 +58,12 @@ export function Boards({ version, openId, setOpenId, ask }: { version: number; o
           <Empty title="나만의 대시보드를 만들어 보세요" body="보고 싶은 화면을 말로 설명하면 AI가 만들어 드려요. 데이터가 바뀌면 자동으로 갱신됩니다." action="채팅으로 만들기" onAction={() => ask("이런 대시보드를 만들어 줘: ")} />
         )}
         {list && list.length > 0 && (
-          <div className="card" style={{ paddingBlock: 6 }}>
+          <div className="card list">
             {list.map((d) => (
               <button className="row" key={d.id} style={{ width: "100%", textAlign: "left" }} onClick={() => setOpenId(d.id)}>
+                <Avatar name={d.title} icon={<Icon.chart />} />
                 <div className="main"><div className="title">{d.title}</div><div className="sub">위젯 {d.widgetCount}개</div></div>
-                <span className="muted">›</span>
+                <span className="chev"><Icon.chevron /></span>
               </button>
             ))}
           </div>

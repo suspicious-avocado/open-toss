@@ -107,8 +107,8 @@ export function saveGoal(g: { id?: string; title: string; targetAmount: number; 
 
 /** 이번 달 목표 진행 기록을 갱신한다. saved는 지난달 기록 대비 순자산 증가분이다. */
 export function checkinGoals() {
-  const n = get<{ cash: number; investments: number; liabilities: number }>("SELECT * FROM v_networth")!;
-  const networth = n.cash + n.investments - n.liabilities;
+  const n = get<{ cash: number; investments: number; liabilities: number; property: number }>("SELECT * FROM v_networth")!;
+  const networth = n.cash + n.investments + n.property - n.liabilities;
   const month = today().slice(0, 7);
   for (const g of all<{ id: string }>("SELECT id FROM goal WHERE status = 'active'")) {
     const prev = get<{ networth: number }>("SELECT networth FROM goal_checkin WHERE goal_id = ? AND month < ? ORDER BY month DESC LIMIT 1", g.id, month);
@@ -121,8 +121,8 @@ export function checkinGoals() {
 }
 
 export function listGoals() {
-  const n = get<{ cash: number; investments: number; liabilities: number }>("SELECT * FROM v_networth")!;
-  const networth = n.cash + n.investments - n.liabilities;
+  const n = get<{ cash: number; investments: number; liabilities: number; property: number }>("SELECT * FROM v_networth")!;
+  const networth = n.cash + n.investments + n.property - n.liabilities;
   return all<{ id: string; title: string; target_amount: number; target_date: string; monthly_saving: number | null; status: string; plan: string; note: string | null; created_at: string }>(
     "SELECT * FROM goal ORDER BY created_at",
   ).map((g) => {

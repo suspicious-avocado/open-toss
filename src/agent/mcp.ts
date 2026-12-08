@@ -11,7 +11,8 @@ export function toolsFor(scope: McpScope) {
   return scope === "full" ? TOOLS : TOOLS.filter((t) => t.readOnly);
 }
 
-export async function handleMcp(req: IncomingMessage, res: ServerResponse, body: unknown, ctx: ToolContext, scope: McpScope) {
+/** allow를 주면 그 이름의 도구만 연다. 백그라운드 작업은 일에 필요한 도구만 받는다. */
+export async function handleMcp(req: IncomingMessage, res: ServerResponse, body: unknown, ctx: ToolContext, scope: McpScope, allow?: string[]) {
   if (req.method !== "POST") {
     // 무상태 서버라 서버→클라이언트 스트림(GET)과 세션 종료(DELETE)는 없다.
     res.writeHead(405, { "content-type": "application/json", allow: "POST" });
@@ -19,7 +20,7 @@ export async function handleMcp(req: IncomingMessage, res: ServerResponse, body:
     return;
   }
   const server = new McpServer({ name: "open-toss", version: "0.1.0" });
-  for (const t of toolsFor(scope)) {
+  for (const t of toolsFor(scope).filter((t) => !allow || allow.includes(t.name))) {
     server.registerTool(
       t.name,
       { description: t.description, inputSchema: t.schema, annotations: { readOnlyHint: t.readOnly } },

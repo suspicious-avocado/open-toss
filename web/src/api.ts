@@ -1,20 +1,62 @@
+/** 서버가 거절했거나(status) 서버에 닿지 못했을 때(status 0). */
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export async function api<T = any>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method: init?.method ?? (init?.body ? "POST" : "GET"),
-    headers: init?.body ? { "content-type": "application/json" } : undefined,
-    body: init?.body ? JSON.stringify(init.body) : undefined,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method: init?.method ?? (init?.body ? "POST" : "GET"),
+      headers: init?.body ? { "content-type": "application/json" } : undefined,
+      body: init?.body ? JSON.stringify(init.body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, "컴퓨터에 닿지 않습니다. 컴퓨터가 켜져 있는지, 이 기기의 Tailscale이 켜져 있는지 확인해 주세요.");
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error ?? `요청 실패 (${res.status})`);
+  if (!res.ok) throw new ApiError(res.status, data.error ?? `요청 실패 (${res.status})`);
   return data as T;
+}
+
+export type UploadInfo = { id: string; name: string; kind: "image" | "pdf" | "text"; mime: string; size: number };
+/** 파일을 이 컴퓨터의 open-toss에 올린다. 돌려받은 번호를 메시지에 붙여 보낸다. */
+export async function uploadFile(file: File): Promise<UploadInfo> {
+  let res: Response;
+  try {
+    res = await fetch("/api/uploads", { method: "POST", headers: { "content-type": file.type || "application/octet-stream", "x-file-name": encodeURIComponent(file.name) }, body: file });
+  } catch {
+    throw new ApiError(0, "파일을 올리지 못했습니다. 연결을 확인해 주세요.");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, data.error ?? `올리기 실패 (${res.status})`);
+  return data as UploadInfo;
 }
 
 export type Part =
   | { type: "text"; text: string }
+  | { type: "file"; id: string; name: string; kind: UploadInfo["kind"] }
   | { type: "tool"; id: string; name: string; status: "start" | "done" | "error"; input?: unknown }
   | { type: "approval"; approvalId: string }
   | { type: "dashboard"; dashboardId: string; title: string }
+  | { type: "note"; text: string }
+  | { type: "cut" }
   | { type: "error"; text: string };
+export type QueueItem = { id: string; text: string; files: number };
+export type Run = {
+  id: string; kind: "chat" | "job"; job: string | null; trigger: string; engine: Engine | null;
+  status: "pending" | "running" | "completed" | "failed" | "interrupted" | "stopped" | "skipped";
+  title: string; summary: string | null; error: string | null; errorCode: string | null; toolCalls: number;
+  createdAt: string; startedAt: string | null; finishedAt: string | null;
+};
+export type Routine = {
+  id: string; title: string; prompt: string; cadence: "daily" | "weekly" | "monthly"; hour: number;
+  weekday: number | null; month_day: number | null; enabled: number; next_run_at: string; last_run_at: string | null;
+};
 export type Message = { id: string; role: "user" | "assistant"; parts: Part[] };
 export type Engine = "claude" | "codex";
 export type CollectStatus = {
@@ -26,11 +68,25 @@ export type CollectStatus = {
   error: string | null;
   nextAt: string | null;
 };
+export type Session = { role: "owner" | "device" | null; device: { id: string; name: string } | null; mode: "demo" | "live" };
+export type Endpoint = { url: string; kind: "tailscale-https" | "tailscale" | "lan"; secure: boolean };
+export type Device = { id: string; name: string; pairedAt: string; lastSeenAt: string | null; lastSource: "loopback" | "tailnet" | "private" | "public" | null };
+export type PhoneStatus = {
+  access: boolean;
+  hostPinned: boolean;
+  tailscale: boolean;
+  endpoints: Endpoint[];
+  devices: Device[];
+  offer: { code: string; expiresAt: number; links: (Endpoint & { link: string; qr: string[] })[] } | null;
+};
+export type Autostart = { supported: boolean; enabled: boolean; managed: boolean };
 export type AppState = {
   mode: "demo" | "live";
+  role: "owner" | "device";
   collect: CollectStatus;
-  settings: { engine: Engine; claudeModel: string; codexModel: string; externalMcpWrite: boolean };
-  externalMcp: { path: string; toolCount: number };
+  settings: { engine: Engine; claudeModel: string; codexModel: string; externalMcpWrite: boolean; engineFailover: boolean; autoClassify: boolean };
+  unreadChats: number;
+  externalMcp: { path: string; toolCount: number } | null;
   unread: number;
 };
 

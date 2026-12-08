@@ -5,6 +5,8 @@ import { readQuery, SCHEMA_DOC, run, now, newId, all } from "../core/db.ts";
 import * as ledger from "../core/ledger.ts";
 import * as boards from "../core/boards.ts";
 import * as sim from "../core/simulate.ts";
+import * as routines from "../core/routines.ts";
+import * as assets from "../core/assets.ts";
 
 export type UiEvent =
   | { type: "approval"; approvalId: string }
@@ -243,6 +245,48 @@ tool("list_alerts", "만들어 둔 알림 조건과 마지막 평가 값을 돌�
 tool("delete_alert", "알림 조건을 지운다. 사용자가 명시적으로 요청했을 때만.", { id: z.string() }, false,
   async ({ id }, ctx) => {
     run("DELETE FROM alert WHERE id = ?", id);
+    ctx.emit({ type: "data_changed" });
+    return { ok: true };
+  });
+
+// ── 직접 적는 자산 (집·보증금, 자동차 등) ────────────────────────────────
+tool("save_asset", "은행 수집으로는 알 수 없는 자산을 등록하거나 고친다 (id를 주면 수정): 집(시세), 전세·월세 보증금, 자동차, 금·코인·받을 돈 등. 순자산에 더해진다. 사용자가 직접 말해 준 금액만 저장하고 시세를 짐작해 넣지 않는다. 등록된 자산은 finance_overview의 assets에 나온다.",
+  { id: z.string().optional(), kind: z.enum(["real_estate", "car", "other"]), name: z.string().describe("예: 우리 집, 전세 보증금, 아반떼"),
+    value: z.number().min(0).describe("원 단위. 집·차는 현재 시세, 전세·월세는 돌려받을 보증금"),
+    tenure: z.enum(["own", "jeonse", "monthly"]).optional().describe("real_estate일 때: own=내 집, jeonse=전세, monthly=월세"), memo: z.string().optional() }, false,
+  async (a, ctx) => {
+    const saved = assets.saveAsset(a);
+    ledger.snapshotNetworth();
+    ctx.emit({ type: "data_changed" });
+    return saved;
+  });
+
+tool("delete_asset", "직접 적어 둔 자산을 지운다. 사용자가 명시적으로 요청했을 때만.", { id: z.string() }, false,
+  async ({ id }, ctx) => {
+    const ok = assets.deleteAsset(id);
+    ledger.snapshotNetworth();
+    ctx.emit({ type: "data_changed" });
+    return { ok };
+  });
+
+// ── 루틴 (예약 작업) ──────────────────────────────────────────────────────
+tool("save_routine", "정해진 주기로 에이전트가 알아서 할 일을 만든다 (id를 주면 수정). 예: 매주 월요일 아침 9시에 지난주 소비 요약. 실행 결과는 알림과 새 대화로 남는다. 예약 실행은 조회·시뮬레이션만 할 수 있다. 사용자가 원하는 주기와 시각을 말했을 때만 만든다.",
+  { id: z.string().optional(), title: z.string().describe("알림 제목으로 쓰일 짧은 이름"),
+    prompt: z.string().describe("그때마다 에이전트에게 맡길 일. 실행할 때마다 다시 읽으므로 '지난주', '이번 달'처럼 상대적인 말로 쓴다"),
+    cadence: z.enum(["daily", "weekly", "monthly"]), hour: z.number().int().min(0).max(23).describe("몇 시에 (0~23, 한국 시각)"),
+    weekday: z.number().int().min(0).max(6).optional().describe("weekly일 때 요일. 0=일요일 … 6=토요일"),
+    monthDay: z.number().int().min(1).max(31).optional().describe("monthly일 때 며칠. 없는 날짜는 그 달 마지막 날") }, false,
+  async (a, ctx) => {
+    const res = routines.saveRoutine(a);
+    ctx.emit({ type: "data_changed" });
+    return res;
+  });
+
+tool("list_routines", "만들어 둔 루틴(주기, 다음 실행 시각, 마지막 실행 시각)을 돌려준다.", {}, true, async () => routines.listRoutines());
+
+tool("delete_routine", "루틴을 지운다. 사용자가 명시적으로 요청했을 때만.", { id: z.string() }, false,
+  async ({ id }, ctx) => {
+    routines.deleteRoutine(id);
     ctx.emit({ type: "data_changed" });
     return { ok: true };
   });

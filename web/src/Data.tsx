@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, won, wonShort } from "./api.ts";
-import { HBars, Icon, SeriesChart, Sheet } from "./ui.tsx";
+import { Assets, type AssetItem, type SectionId } from "./Assets.tsx";
+import { BellButton } from "./Bell.tsx";
+import { Avatar, CountUp, HBars, Icon, SeriesChart, Sheet, Skeleton } from "./ui.tsx";
 
-type Overview = {
-  networth: number; cash: number; investments: number; liabilities: number; month: string;
+export type Overview = {
+  networth: number; cash: number; investments: number; liabilities: number; property: number; month: string;
+  assets: AssetItem[];
   accounts: { id: string; institution: string; kind: string; name: string; number_tail: string | null; balance: number }[];
   holdings: { id: string; name: string; symbol: string | null; quantity: number; value: number; avg_price: number | null; current_price: number | null }[];
   loans: { id: string; name: string; balance: number; rate: number | null }[];
@@ -18,7 +21,8 @@ type Goal = {
   plan: { title: string; type: string; monthlyAmount?: number; status?: string; detail?: string }[];
 };
 
-const KIND: Record<string, string> = { bank: "입출금", savings: "저축", securities: "증권", other: "기타" };
+const KIND: Record<string, string> = { bank: "입출금", savings: "저축", securities: "증권", card: "카드", other: "기타" };
+const TXN_PAGE = 30;
 const STEP: Record<string, string> = { save: "저축", invest: "투자", loan: "대출", income: "소득", spend: "절감", other: "기타" };
 
 export function Data({ version, ask, onChanged, mode }: { version: number; ask: (prompt: string, sendNow?: boolean) => void; onChanged: () => void; mode: "demo" | "live" }) {
@@ -30,6 +34,21 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
   const [editing, setEditing] = useState<Txn | null>(null);
   const [error, setError] = useState("");
   const [collectMsg, setCollectMsg] = useState("");
+  const [shown, setShown] = useState(TXN_PAGE);
+  const [classifyMsg, setClassifyMsg] = useState("");
+  // 자산 상세 화면. 열려 있으면 어느 구역부터 보여 줄지 담는다 ("all"은 맨 위부터).
+  const [detail, setDetail] = useState<SectionId | "all" | null>(null);
+  const openDetail = (section: SectionId | "all") => {
+    // 폰의 뒤로 가기로 상세 화면만 닫히도록 방문 기록을 한 칸 쌓는다.
+    history.pushState({ ot: "assets" }, "");
+    setDetail(section);
+  };
+  useEffect(() => {
+    const back = () => setDetail(null);
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, []);
+  const txnTop = useRef<HTMLDivElement>(null);
 
   const loadTxns = useCallback(async () => {
     const p = new URLSearchParams({ limit: "120" });
@@ -45,9 +64,11 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
       .catch((e) => setError(e.message));
   }, [version]);
   useEffect(() => { void loadTxns().catch(() => {}); }, [loadTxns, version]);
+  useEffect(() => setShown(TXN_PAGE), [filter]);
 
   if (error) return <div className="view"><div className="scroll"><div className="err" style={{ marginTop: 16 }}>{error}</div></div></div>;
-  if (!o) return <div className="view" />;
+  if (!o) return <Skeleton title="내 자산" />;
+  if (detail) return <Assets o={o} start={detail === "all" ? null : detail} onBack={() => history.back()} onChanged={onChanged} />;
   const assetAccounts = o.accounts.filter((a) => a.kind !== "loan");
   const collectNow = async () => {
     setCollectMsg("");
@@ -57,10 +78,10 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
   if (!assetAccounts.length && !o.loans.length) {
     return (
       <div className="view">
-        <header className="top"><h1>내 자산</h1></header>
+        <header className="top"><h1>내 자산</h1><BellButton /></header>
         <div className="empty">
           <h3>아직 가져온 데이터가 없어요</h3>
-          기업은행 공동인증서로 계좌와 거래를 자동으로 가져옵니다. 설정에서 인증서 위치를 확인하세요.
+          공동인증서로 은행 계좌와 현대카드 승인을 자동으로 가져옵니다. 설정에서 인증서 위치를 확인하세요.
           {mode === "live" && <div><button className="btn primary" onClick={() => void collectNow()}>지금 수집</button></div>}
           {collectMsg && <p className="small" style={{ marginTop: 10 }}>{collectMsg}</p>}
         </div>
@@ -69,132 +90,167 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
   }
 
   const groups = [...new Set(cats.filter((c) => !c.parentId && c.kind !== "pending").map((c) => c.name))];
+  const monthNo = Number(o.month.slice(5));
+  const thisMonth = o.monthly.find((m) => m.month === o.month);
   return (
     <div className="view">
       <header className="top">
         <h1>내 자산</h1>
         {mode === "live" && <button className="pill" onClick={() => void collectNow()}>지금 수집</button>}
+        <BellButton />
       </header>
       <div className="scroll">
         <div className="card">
           <div className="hero-label">순자산</div>
-          <div className="hero">{won(o.networth)}</div>
-          <div className="split">
+          <div className="hero"><CountUp value={o.networth} format={won} /></div>
+          <div className={`split${o.property > 0 ? " four" : ""}`}>
             <div><div className="k">현금</div><div className="v">{wonShort(o.cash)}</div></div>
             <div><div className="k">투자</div><div className="v">{wonShort(o.investments)}</div></div>
+            {o.property > 0 && <div><div className="k">부동산 등</div><div className="v">{wonShort(o.property)}</div></div>}
             <div><div className="k">대출</div><div className="v">{wonShort(o.liabilities)}</div></div>
           </div>
-          {o.lastSync && <p className="small muted" style={{ marginTop: 12 }}>마지막 수집 {new Date(o.lastSync.finished_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</p>}
-          {collectMsg && <p className="small" style={{ marginTop: 8 }}>{collectMsg}</p>}
+          {o.lastSync && <p className="small muted" style={{ marginTop: 14, textAlign: "center" }}>마지막 수집 {new Date(o.lastSync.finished_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</p>}
+          {collectMsg && <p className="small" style={{ marginTop: 8, textAlign: "center" }}>{collectMsg}</p>}
         </div>
 
-        {goals.length > 0 && <div className="section-title">목표</div>}
+        <div className="card list">
+          {assetAccounts.map((a) => (
+            <div className="row money" key={a.id}>
+              <Avatar name={a.institution} icon={a.kind === "card" ? <Icon.card /> : undefined} />
+              <div className="main">
+                <div className="title">{a.kind === "card" ? a.name : won(a.balance)}</div>
+                <div className="sub">{a.kind === "card"
+                  ? `카드${a.number_tail ? ` · ${a.number_tail}` : ""}`
+                  : `${a.name} · ${KIND[a.kind] ?? a.kind}${a.number_tail ? ` · ${a.number_tail}` : ""}`}</div>
+              </div>
+            </div>
+          ))}
+          {o.loans.map((l) => (
+            <div className="row money" key={l.id}>
+              <Avatar name={l.name} icon={<Icon.card />} tone="red" />
+              <div className="main"><div className="title">{won(l.balance)}</div><div className="sub">{l.name}{l.rate != null ? ` · 연 ${(l.rate * 100).toFixed(2)}%` : ""}</div></div>
+              <span className="tag">대출</span>
+            </div>
+          ))}
+          <div className="card-foot">
+            <button onClick={() => openDetail("accounts")}>계좌</button>
+            <button onClick={() => openDetail("invest")}>투자</button>
+            <button onClick={() => openDetail("real_estate")}>부동산</button>
+            <button className="all" onClick={() => openDetail("all")}>모두보기</button>
+          </div>
+        </div>
+
+        {thisMonth && (
+          <div className="card list">
+            <div className="row money">
+              <div className="main"><div className="title">{won(thisMonth.spend)}</div><div className="sub">{monthNo}월에 쓴 돈</div></div>
+              <button className="btn small" onClick={() => ask("이번 달 소비 내역 분석해 줘", true)}>분석</button>
+            </div>
+            <div className="row money">
+              <div className="main"><div className="title">{won(thisMonth.income)}</div><div className="sub">{monthNo}월에 들어온 돈</div></div>
+              <button className="btn small" onClick={() => txnTop.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>내역</button>
+            </div>
+          </div>
+        )}
+
         {goals.map((g) => (
           <div className="card" key={g.id}>
-            <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-              <strong style={{ flex: 1, fontSize: 16 }}>{g.title}</strong>
-              <span className="small muted">{g.monthsLeft}개월 남음</span>
+            <div className="card-title" style={{ paddingTop: 0 }}>
+              <span style={{ flex: 1 }}>{g.title}</span>
+              <span className="tag blue">{g.monthsLeft}개월 남음</span>
             </div>
             <div className="progress" role="progressbar" aria-valuenow={Math.round(g.progress * 100)} aria-valuemin={0} aria-valuemax={100}><div style={{ width: `${g.progress * 100}%` }} /></div>
             <div className="small muted">{wonShort(g.currentNetworth)} / {wonShort(g.target_amount)} · {Math.round(g.progress * 100)}%{g.monthly_saving ? ` · 월 ${wonShort(g.monthly_saving)} 계획` : ""}</div>
             {g.plan.length > 0 && <div style={{ marginTop: 10 }}>{g.plan.map((s, i) => (
               <div className="step" key={i}>
-                <span className="tag">{STEP[s.type] ?? s.type}</span>
+                <span className="tag" style={{ alignSelf: "flex-start" }}>{STEP[s.type] ?? s.type}</span>
                 <span style={{ flex: 1 }}>{s.title}{s.detail && <span className="muted small"><br />{s.detail}</span>}</span>
                 {s.monthlyAmount ? <strong style={{ whiteSpace: "nowrap" }}>월 {wonShort(s.monthlyAmount)}</strong> : null}
               </div>
             ))}</div>}
-            <button className="btn small" style={{ marginTop: 12 }} onClick={() => ask(`"${g.title}" 목표 진행 상황 점검하고 필요하면 계획을 다시 조정해 줘`, true)}>진행 점검하기</button>
+            <button className="btn small weak" style={{ marginTop: 14 }} onClick={() => ask(`"${g.title}" 목표 진행 상황 점검하고 필요하면 계획을 다시 조정해 줘`, true)}>진행 점검하기</button>
           </div>
         ))}
 
-        <div className="section-title">계좌</div>
-        <div className="card" style={{ paddingBlock: 6 }}>
-          {assetAccounts.map((a) => (
-            <div className="row" key={a.id}>
-              <div className="main"><div className="title">{a.name}</div><div className="sub">{a.institution} · {KIND[a.kind] ?? a.kind}{a.number_tail ? ` · ${a.number_tail}` : ""}</div></div>
-              <div className="amt">{won(a.balance)}</div>
-            </div>
-          ))}
-        </div>
-
-        {o.holdings.length > 0 && <>
-          <div className="section-title">보유종목</div>
-          <div className="card" style={{ paddingBlock: 6 }}>
+        {o.holdings.length > 0 && (
+          <div className="card list">
+            <div className="card-title">보유종목</div>
             {o.holdings.map((h) => {
               const gain = h.avg_price && h.current_price ? (h.current_price / h.avg_price - 1) * 100 : null;
               return (
                 <div className="row" key={h.id}>
-                  <div className="main"><div className="title">{h.name}</div><div className="sub">{h.quantity}주{gain !== null ? ` · 수익률 ${gain >= 0 ? "+" : ""}${gain.toFixed(1)}%` : ""}</div></div>
-                  <div className="amt">{won(h.value)}</div>
+                  <Avatar name={h.name} />
+                  <div className="main"><div className="title">{h.name}</div><div className="sub">{h.quantity}주</div></div>
+                  <div style={{ textAlign: "right" }}>
+                    <div className="amt">{won(h.value)}</div>
+                    {gain !== null && <div className="small" style={{ marginTop: 3, color: gain >= 0 ? "var(--bad)" : "var(--brand-text)", fontVariantNumeric: "tabular-nums" }}>{gain >= 0 ? "+" : ""}{gain.toFixed(1)}%</div>}
+                  </div>
                 </div>
               );
             })}
           </div>
-        </>}
+        )}
 
-        {o.loans.length > 0 && <>
-          <div className="section-title">대출</div>
-          <div className="card" style={{ paddingBlock: 6 }}>
-            {o.loans.map((l) => (
-              <div className="row" key={l.id}>
-                <div className="main"><div className="title">{l.name}</div>{l.rate != null && <div className="sub">연 {(l.rate * 100).toFixed(2)}%</div>}</div>
-                <div className="amt">{won(l.balance)}</div>
-              </div>
-            ))}
-          </div>
-        </>}
-
-        <div className="section-title">월별 소비</div>
-        <div className="card"><SeriesChart kind="bar" data={o.monthly.map((m) => ({ label: m.month, value: m.spend }))} /></div>
-
-        <div className="section-title">{Number(o.month.slice(5))}월 분류별 소비</div>
         <div className="card">
-          <HBars data={o.byCategory.map((c) => ({ label: c.name, value: c.amount }))} onPick={(group) => setFilter({ q: "", group })} />
+          <div className="card-title" style={{ paddingTop: 0 }}>월별 소비</div>
+          <SeriesChart kind="bar" data={o.monthly.map((m) => ({ label: m.month, value: m.spend }))} />
         </div>
 
-        <div className="section-title">거래내역 {o.txnCount}건{o.pendingCount ? ` · 분류 대기 ${o.pendingCount}건` : ""}</div>
+        <div className="card">
+          <div className="card-title" style={{ paddingTop: 0 }}>{monthNo}월 분류별 소비</div>
+          <HBars data={o.byCategory.map((c) => ({ label: c.name, value: c.amount }))} onPick={(group) => { setFilter({ q: "", group }); txnTop.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }} />
+        </div>
+
+        <div className="section-title" ref={txnTop} style={{ scrollMarginTop: 8, display: "flex", alignItems: "center", gap: 8 }}>
+          <span style={{ flex: 1 }}>거래내역 {o.txnCount}건{o.pendingCount ? ` · 분류 대기 ${o.pendingCount}건` : ""}</span>
+          {o.pendingCount > 0 && <button className="btn small weak" disabled={!!classifyMsg} onClick={async () => {
+            try { await api("/jobs/classify", { method: "POST" }); setClassifyMsg("분류를 시작했어요"); } catch (e) { setClassifyMsg((e as Error).message); }
+            setTimeout(() => { setClassifyMsg(""); onChanged(); }, 8000);
+          }}>{classifyMsg || "자동 분류"}</button>}
+        </div>
         <input className="input" type="search" placeholder="가맹점·적요 검색" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} aria-label="거래 검색" />
         <div className="chips" style={{ marginTop: 8 }}>
           <button className={`chip${!filter.group && !filter.pending ? " on" : ""}`} onClick={() => setFilter({ q: filter.q })}>전체</button>
           {o.pendingCount > 0 && <button className={`chip${filter.pending ? " on" : ""}`} onClick={() => setFilter({ q: filter.q, pending: true })}>분류 대기</button>}
           {groups.map((g) => <button key={g} className={`chip${filter.group === g ? " on" : ""}`} onClick={() => setFilter({ q: filter.q, group: g })}>{g}</button>)}
         </div>
-        <div className="card" style={{ paddingBlock: 6, marginTop: 4 }}>
+        <div className="card list" style={{ marginTop: 4 }}>
           {!txns.length && <p className="muted small" style={{ padding: "14px 0" }}>조건에 맞는 거래가 없습니다.</p>}
-          {txns.map((t) => (
+          {txns.slice(0, shown).map((t) => (
             <button className="row" key={t.id} style={{ width: "100%", textAlign: "left" }} onClick={() => setEditing(t)}>
+              <Avatar name={t.description} />
               <div className="main">
                 <div className="title">{t.description}</div>
                 <div className="sub">{t.occurred_at.slice(5)} · {t.account}</div>
               </div>
               <div style={{ textAlign: "right" }}>
                 <div className={`amt${t.amount > 0 ? " in" : ""}`}>{t.amount > 0 ? "+" : ""}{won(t.amount)}</div>
-                <span className={`tag${t.category_source === "pending" ? " pending" : ""}`} style={{ marginTop: 3, display: "inline-block" }}>{t.category}</span>
+                <span className={`tag${t.category_source === "pending" ? " pending" : ""}`} style={{ marginTop: 4, display: "inline-block" }}>{t.category}</span>
               </div>
             </button>
           ))}
+          {txns.length > shown && <button className="btn small block" style={{ margin: "8px 0 6px" }} onClick={() => setShown(shown + TXN_PAGE)}>더 보기</button>}
         </div>
       </div>
 
       {editing && (
-        <Sheet title="분류 바꾸기" onClose={() => setEditing(null)}>
+        <Sheet title="분류 바꾸기" onClose={() => setEditing(null)}>{(close) => <>
           <p className="small muted" style={{ marginBottom: 12 }}>
             {editing.description} · {won(editing.amount)}<br />직접 정한 분류는 같은 적요의 다음 거래와 자동 분류 예시에 반영됩니다.
           </p>
           {cats.filter((c) => c.kind !== "pending").map((c) => (
-            <button key={c.id} className="row" style={{ width: "100%", textAlign: "left", paddingLeft: c.parentId ? 18 : 0 }}
+            <button key={c.id} className="row" style={{ width: "100%", textAlign: "left", paddingLeft: c.parentId ? 26 : 8 }}
               onClick={async () => {
                 await api(`/transactions/${editing.id}`, { method: "PATCH", body: { categoryId: c.id } });
-                setEditing(null);
+                close();
                 setO(await api("/overview"));
                 void loadTxns();
               }}>
               <span className="main title" style={{ fontWeight: c.parentId ? 400 : 600 }}>{c.name}</span>
-              {c.id === editing.category_id && <span className="muted">현재</span>}
+              {c.id === editing.category_id && <span className="tag blue">현재</span>}
             </button>
           ))}
-        </Sheet>
+        </>}</Sheet>
       )}
     </div>
   );

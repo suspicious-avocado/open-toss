@@ -1,4 +1,4 @@
-// 기업은행 수집 한 번. 로그인은 이 실행 안에서 한 번만 하고, 겹치는 실행은 건너뛴다.
+// 기업은행과 현대카드 수집 한 번. 기관마다 로그인은 한 번만 하고, 겹치는 실행은 건너뛴다.
 import { constants, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -9,6 +9,7 @@ import type { IbkPersonalOpenbankSecrets } from "../connectors/ibk-openbank/type
 import * as boards from "../core/boards.ts";
 import { DATA_DIR, newId, now, run } from "../core/db.ts";
 import { snapshotNetworth } from "../core/ledger.ts";
+import { collectHyundaiCard } from "./card.ts";
 import { importIbkCollection } from "./import-ibk.ts";
 
 export const COLLECT_INTERVAL_MS = 3 * 60 * 60 * 1000;
@@ -32,6 +33,10 @@ type StoredStatus = Omit<CollectStatus, "configured" | "nextAt">;
 
 const passwordSchema = z.object({ password: z.string().min(1) }).strict();
 let inflight = false;
+type Collected = { inserted: number; finishedAt: string };
+const collectedHooks: ((done: Collected) => void)[] = [];
+/** 수집이 끝나 새 거래가 들어왔을 때 할 일(자동 분류 등)을 붙인다. */
+export const onCollected = (hook: (done: Collected) => void) => { collectedHooks.push(hook); };
 let memory: StoredStatus = readStored();
 
 function readStored(): StoredStatus {
@@ -143,6 +148,13 @@ export async function runIbkCollect(input: {
   const startedAt = new Date().toISOString();
   persist({ ...previous, state: "running", startedAt, error: null });
   let locked = false;
+  let bankSaved = false;
+  let cardDone = false;
+  let summary: string | null = previous.summary;
+  let inserted = 0;
+  const notify = (finishedAt: string) => {
+    for (const hook of collectedHooks) { try { hook({ inserted, finishedAt }); } catch { /* 뒤처리 실패가 수집 결과를 바꾸지 않게 */ } }
+  };
   try {
     locked = await acquireLock();
     if (!locked) {
@@ -151,29 +163,47 @@ export async function runIbkCollect(input: {
     }
     if (!input.check && !ibkConfigured()) throw new Error("공동인증서 파일을 확인하세요.");
     const secrets = input.check ? {} : await loadSecrets();
+    const headless = process.env.OPEN_TOSS_IBK_HEADED === "1" ? false : true;
     const result = await collectIbkPersonalOpenbank({
-      from: input.from, to: input.to, confirmLockoutRisk: !input.check, dryRun: !!input.check,
-      headless: process.env.OPEN_TOSS_IBK_HEADED === "1" ? false : true,
+      from: input.from, to: input.to, confirmLockoutRisk: !input.check, dryRun: !!input.check, headless,
     }, secrets);
     if (result.dryRun) {
       const inspection = result.inspection;
       const ready = !!inspection?.loginPage && !!inspection.certificateLoginFunction && !!inspection.delfinoLoginFunction && !!inspection.nonceEndpoint;
       if (!ready) throw new Error("기업은행 로그인 화면 구조를 확인하지 못했습니다.");
-      persist({ state: "ok", startedAt, finishedAt: new Date().toISOString(), summary: "기업은행 로그인 화면 확인", error: null });
-      return finishedStatus();
+      summary = "기업은행 로그인 화면 확인";
+    } else {
+      const collection = result.collection;
+      if (!collection) throw new Error("수집 결과가 없습니다.");
+      const imported = importIbkCollection(collection);
+      inserted = imported.inserted;
+      bankSaved = true;
+      summary = `기업은행 수집 · 계좌 ${imported.accounts} · 신규 ${imported.inserted}건 · 중복 ${imported.duplicates}건`;
+      snapshotNetworth();
+      boards.checkinGoals();
+      boards.evaluateAlerts();
     }
-    const collection = result.collection;
-    if (!collection) throw new Error("수집 결과가 없습니다.");
-    const imported = importIbkCollection(collection);
-    snapshotNetworth();
-    boards.checkinGoals();
-    boards.evaluateAlerts();
-    const summary = `기업은행 수집 · 계좌 ${imported.accounts} · 신규 ${imported.inserted}건 · 중복 ${imported.duplicates}건`;
-    run("INSERT INTO sync_run (id, finished_at, summary) VALUES (?, ?, ?)", newId("sync"), now(), summary);
-    persist({ state: "ok", startedAt, finishedAt: new Date().toISOString(), summary, error: null });
+    const card = await collectHyundaiCard({
+      check: !!input.check, from: input.from, to: input.to, headless, secrets,
+    });
+    cardDone = true;
+    summary = `${summary} · ${card.summary}`;
+    inserted += card.inserted;
+    const finishedAt = new Date().toISOString();
+    if (!result.dryRun) {
+      snapshotNetworth();
+      boards.checkinGoals();
+      boards.evaluateAlerts();
+      run("INSERT INTO sync_run (id, finished_at, summary) VALUES (?, ?, ?)", newId("sync"), now(), summary);
+      notify(finishedAt);
+    }
+    persist({ state: "ok", startedAt, finishedAt, summary, error: null });
     return finishedStatus();
   } catch (error) {
-    persist({ state: "error", startedAt, finishedAt: new Date().toISOString(), summary: memory.summary, error: publicError(error) });
+    const finishedAt = new Date().toISOString();
+    const failedSummary = bankSaved && !cardDone && summary ? `${summary} · 현대카드 수집 실패` : previous.summary;
+    persist({ state: "error", startedAt, finishedAt, summary: failedSummary, error: publicError(error) });
+    if (bankSaved && !cardDone && inserted > 0) notify(finishedAt);
     return finishedStatus();
   } finally {
     inflight = false;

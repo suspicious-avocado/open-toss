@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type AppState, type Engine, type Message, type Part } from "./api.ts";
-import { Icon, Markdown, Sheet } from "./ui.tsx";
+import { api, type AppState, type Message, type Part, type QueueItem, type UploadInfo } from "./api.ts";
+import { Composer } from "./Composer.tsx";
+import { installOffered, installOrGuide, watchInstall } from "./install.ts";
+import { Icon, Mark, Markdown, Sheet } from "./ui.tsx";
 import type { Outbox } from "./App.tsx";
 
 const TOOL_LABEL: Record<string, string> = {
@@ -10,7 +12,10 @@ const TOOL_LABEL: Record<string, string> = {
   simulate_runway: "생존 기간 계산", simulate_retirement: "은퇴 시뮬레이션", simulate_home_purchase: "주택 구매 시뮬레이션", simulate_goal: "목표 시뮬레이션",
   save_goal: "목표 저장", list_goals: "목표 확인", save_dashboard: "대시보드 만들기", list_dashboards: "대시보드 확인", delete_dashboard: "대시보드 삭제",
   save_alert: "알림 만들기", list_alerts: "알림 확인", delete_alert: "알림 삭제",
+  save_routine: "루틴 만들기", list_routines: "루틴 확인", delete_routine: "루틴 삭제",
 };
+// http 주소에서는 crypto.randomUUID를 쓸 수 없어 직접 만든다. 같은 메시지를 두 번 받지 않게 하는 번호다.
+const newClientId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const label = (name: string) => TOOL_LABEL[name] ?? name;
 
 const SUGGESTIONS: [string, string][] = [
@@ -38,11 +43,16 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
   const [liveParts, setLiveParts] = useState<Part[]>([]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
-  const [history, setHistory] = useState<{ id: string; title: string; engine: string }[] | null>(null);
-  const [engine, setEngine] = useState<Engine | null>(null);
+  const [history, setHistory] = useState<{ id: string; title: string; engine: string; unread: number }[] | null>(null);
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [queueOpen, setQueueOpen] = useState(true);
+  const [, refreshInstall] = useState(0);
+  useEffect(() => watchInstall(() => refreshInstall((n) => n + 1)), []);
   const scroller = useRef<HTMLDivElement>(null);
+  const liveRef = useRef<Part[]>([]); // 지금 받고 있는 답. 끝나는 순간 대화 목록으로 옮겨 깜빡임 없이 이어 보여 준다
   const stick = useRef(true);
-  const activeEngine = engine ?? state?.settings.engine ?? "claude";
+  const activeEngine = state?.settings.engine ?? "claude";
 
   const load = useCallback(async (id: string) => {
     const s = await api<{ messages: Message[]; running: boolean }>(`/sessions/${id}`);
@@ -51,16 +61,24 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
 
   // 대화의 실시간 이벤트. 실행은 서버에서 계속되므로 다시 접속하면 진행 중인 답을 이어 받는다.
   useEffect(() => {
-    setMessages([]); setLiveParts([]); setRunning(false); setError("");
+    setMessages([]); setLiveParts([]); setRunning(false); setError(""); setQueue([]);
     if (!sessionId) return;
     void load(sessionId).catch(() => setSessionId(null));
     const es = new EventSource(`/api/sessions/${sessionId}/events`);
     es.onmessage = (m) => {
       const e = JSON.parse(m.data);
-      if (e.type === "snapshot") { setRunning(e.running); setLiveParts(e.parts); }
-      else if (e.type === "parts") { setRunning(true); setLiveParts(e.parts); }
+      if (e.type === "snapshot") { setRunning(e.running); setLiveParts(e.parts); liveRef.current = e.parts; setQueue(e.queue ?? []); setStartedAt(e.startedAt ?? null); }
+      else if (e.type === "parts") { setRunning(true); setLiveParts(e.parts); liveRef.current = e.parts; setStartedAt(e.startedAt ?? null); }
+      else if (e.type === "queue") { setQueue(e.queue); void load(sessionId); }
       else if (e.type === "data_changed") onDataChanged();
-      else if (e.type === "done") { setRunning(false); setLiveParts([]); void load(sessionId); onDataChanged(); refreshState(); }
+      else if (e.type === "done") {
+        // 받던 답을 그 자리에 그대로 두고, 서버에 저장된 내용은 뒤에서 받아 바꿔 끼운다.
+        const finished = liveRef.current;
+        liveRef.current = [];
+        if (finished.length) setMessages((m) => [...m, { id: `done-${Date.now()}`, role: "assistant", parts: finished }]);
+        setRunning(false); setLiveParts([]);
+        void load(sessionId); onDataChanged(); refreshState();
+      }
     };
     return () => es.close();
   }, [sessionId, load, onDataChanged, refreshState, setSessionId]);
@@ -70,7 +88,7 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [messages, liveParts, running]);
 
-  async function send(text: string) {
+  async function send(text: string, files: UploadInfo[] = []) {
     setError("");
     try {
       let id = sessionId;
@@ -80,10 +98,14 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
         // 새 대화의 이벤트 구독이 붙을 시간을 준다.
         await new Promise((r) => setTimeout(r, 150));
       }
-      setMessages((m) => [...m, { id: `local-${Date.now()}`, role: "user", parts: [{ type: "text", text }] }]);
-      setRunning(true);
       stick.current = true;
-      await api(`/sessions/${id}/messages`, { body: { text, engine: activeEngine } });
+      // 답하는 중에 보낸 메시지는 서버가 줄을 세워 두었다가 차례대로 보낸다.
+      if (!running) {
+        setMessages((m) => [...m, { id: `local-${Date.now()}`, role: "user", parts: [...files.map((f): Part => ({ type: "file", id: f.id, name: f.name, kind: f.kind })), { type: "text", text }] }]);
+        setRunning(true);
+        setStartedAt(Date.now());
+      }
+      await api(`/sessions/${id}/messages`, { body: { text, engine: activeEngine, clientId: newClientId(), attachments: files.map((f) => f.id) } });
     } catch (e) {
       setRunning(false);
       setError((e as Error).message);
@@ -93,7 +115,7 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
   // 다른 탭에서 넘어온 요청은 한 번만 보낸다.
   const sent = useRef(0);
   useEffect(() => {
-    if (!outbox || outbox.nonce === sent.current || running) return;
+    if (!outbox || outbox.nonce === sent.current) return;
     sent.current = outbox.nonce;
     void send(outbox.text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -101,7 +123,7 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
 
   const submit = () => {
     const text = draft.trim();
-    if (!text || running) return;
+    if (!text) return;
     setDraft("");
     void send(text);
   };
@@ -110,15 +132,13 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
   return (
     <div className="view">
       <header className="top">
+        <h1><Mark />open-toss</h1>
+        {installOffered() && <button className="icon-btn" aria-label="홈 화면에 추가" title="홈 화면에 추가" onClick={() => void installOrGuide()}><Icon.install /></button>}
         <button className="icon-btn" aria-label="대화 목록" onClick={async () => setHistory(await api("/sessions"))}><Icon.list /></button>
-        <h1>open-toss</h1>
-        <button className="pill" onClick={() => setEngine(activeEngine === "claude" ? "codex" : "claude")} aria-label={`AI 엔진: ${activeEngine}. 눌러서 전환`}>
-          {activeEngine === "claude" ? "Claude" : "Codex"}
-        </button>
         <button className="icon-btn" aria-label="새 대화" onClick={() => setSessionId(null)}><Icon.plus /></button>
       </header>
 
-      <div className="chat-scroll" ref={scroller} onScroll={(e) => {
+      <div className="chat-scroll" key={sessionId ?? "new"} ref={scroller} onScroll={(e) => {
         const el = e.currentTarget;
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
       }}>
@@ -133,29 +153,44 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
             </div>
           </div>
         )}
-        {messages.map((m) => <MessageView key={m.id} m={m} openBoard={openBoard} live={false} />)}
-        {running && <MessageView m={{ id: "live", role: "assistant", parts: liveParts }} openBoard={openBoard} live />}
+        {messages.map((m, i) => (
+          // 순서대로 쌓이기만 하므로 자리 번호를 열쇠로 쓴다. 서버가 번호를 새로 매겨도 같은 말풍선이 다시 나타나는 것처럼 깜빡이지 않는다.
+          <MessageView key={i} m={m} openBoard={openBoard} live={false}
+            onResume={!running && i === messages.length - 1 && sessionId ? () => { setRunning(true); void api(`/sessions/${sessionId}/resume`, { method: "POST" }).catch((e) => { setRunning(false); setError(e.message); }); } : undefined} />
+        ))}
+        {running && startedAt && <Elapsed since={startedAt} />}
+        {running && <MessageView key={messages.length} m={{ id: "live", role: "assistant", parts: liveParts }} openBoard={openBoard} live />}
         {error && <div className="err" style={{ marginTop: 14 }}>{error}</div>}
       </div>
 
-      <div className="composer">
-        <textarea
-          rows={1} value={draft} placeholder="메시지 보내기" aria-label="메시지"
-          onChange={(e) => { setDraft(e.target.value); e.target.style.height = "auto"; e.target.style.height = `${e.target.scrollHeight}px`; }}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && window.matchMedia("(pointer: fine)").matches) { e.preventDefault(); submit(); } }}
-        />
-        {running
-          ? <button className="send" aria-label="중단" onClick={() => sessionId && void api(`/sessions/${sessionId}/stop`, { method: "POST" })}><Icon.stop /></button>
-          : <button className="send" aria-label="보내기" disabled={!draft.trim()} onClick={submit}><Icon.send /></button>}
-      </div>
+      {queue.length > 0 && (
+        <div className="queue-panel">
+          <button className="queue-head" aria-expanded={queueOpen} onClick={() => setQueueOpen(!queueOpen)}>
+            <strong>대기 중</strong><span>· {queue.length}</span><span className={`chev${queueOpen ? " up" : ""}`}><Icon.chevronDown /></span>
+          </button>
+          {queueOpen && queue.map((q) => (
+            <div className="queue-item" key={q.id}>
+              <div className="main">
+                <div className="who">나{q.files > 0 && <><Icon.file />{q.files}</>}</div>
+                <div className="what">{q.text}</div>
+              </div>
+              <button className="icon-btn" aria-label="지금 보내기" title="하던 답을 멈추고 지금 보내기" onClick={() => sessionId && void api(`/sessions/${sessionId}/queue/${q.id}/now`, { method: "POST" })}><Icon.sendNow /></button>
+              <button className="icon-btn" aria-label="기다리는 메시지 지우기" onClick={() => sessionId && void api(`/sessions/${sessionId}/queue/${q.id}`, { method: "DELETE" })}><Icon.close /></button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <Composer draft={draft} setDraft={setDraft} running={running} state={state} refreshState={refreshState}
+        onSend={(text, files) => void send(text, files)} onStop={() => sessionId && void api(`/sessions/${sessionId}/stop`, { method: "POST" })} />
 
       {history && (
-        <Sheet title="대화 목록" onClose={() => setHistory(null)}>
+        <Sheet title="대화 목록" onClose={() => setHistory(null)}>{(close) => <>
           {!history.length && <p className="muted small">아직 대화가 없습니다.</p>}
           {history.map((h) => (
             <div className="row" key={h.id}>
-              <button className="main" style={{ textAlign: "left" }} onClick={() => { setSessionId(h.id); setHistory(null); }}>
-                <div className="title">{h.title}</div>
+              <button className="main" style={{ textAlign: "left" }} onClick={() => { setSessionId(h.id); close(); }}>
+                <div className="title">{h.unread ? <span className="dot new" style={{ display: "inline-block", marginRight: 7, verticalAlign: "middle" }} aria-label="안 읽음" /> : null}{h.title}</div>
                 <div className="sub">{h.engine === "claude" ? "Claude" : "Codex"}</div>
               </button>
               <button className="icon-btn" aria-label={`${h.title} 삭제`} onClick={async () => {
@@ -165,15 +200,27 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
               }}><Icon.trash /></button>
             </div>
           ))}
-        </Sheet>
+        </>}</Sheet>
       )}
     </div>
   );
 }
 
-function MessageView({ m, openBoard, live }: { m: Message; openBoard: (id: string) => void; live: boolean }) {
+function MessageView({ m, openBoard, live, onResume }: { m: Message; openBoard: (id: string) => void; live: boolean; onResume?: () => void }) {
   if (m.role === "user") {
-    return <div className="msg user"><div className="bubble">{m.parts.map((p) => (p.type === "text" ? p.text : "")).join("")}</div></div>;
+    const files = m.parts.filter((p): p is Extract<Part, { type: "file" }> => p.type === "file");
+    return (
+      <div className="msg user">
+        {files.length > 0 && (
+          <div className="sent-files">
+            {files.map((f) => f.kind === "image"
+              ? <a key={f.id} href={`/api/uploads/${f.id}`} target="_blank" rel="noreferrer"><img src={`/api/uploads/${f.id}`} alt={f.name} loading="lazy" /></a>
+              : <a key={f.id} className="sent-file" href={`/api/uploads/${f.id}`} target="_blank" rel="noreferrer"><Icon.file /><span>{f.name}</span></a>)}
+          </div>
+        )}
+        <div className="bubble">{m.parts.map((p) => (p.type === "text" ? p.text : "")).join("")}</div>
+      </div>
+    );
   }
   // 연속된 도구 호출은 한 줄 활동 표시로 묶는다.
   const groups: (Part | { type: "tools"; items: Extract<Part, { type: "tool" }>[] })[] = [];
@@ -191,12 +238,22 @@ function MessageView({ m, openBoard, live }: { m: Message; openBoard: (id: strin
         if (g.type === "tools") return <Activity key={i} items={g.items} active={live && i === groups.length - 1} />;
         if (g.type === "approval") return <p key={i} className="small muted">이전 대화의 실행 요청입니다. 송금과 주문은 이 앱에서 실행하지 않습니다.</p>;
         if (g.type === "dashboard") {
-          return <button key={i} className="link-card" style={{ margin: "10px 0" }} onClick={() => openBoard(g.dashboardId)}><span>📊</span><span>{g.title}</span><span>열기 ›</span></button>;
+          return <button key={i} className="link-card" style={{ margin: "10px 0" }} onClick={() => openBoard(g.dashboardId)}><span className="avatar" style={{ width: 32, height: 32, borderRadius: 10 }}><Icon.chart /></span><span>{g.title}</span><span>열기</span></button>;
         }
         if (g.type === "error") return <div key={i} className="err" style={{ margin: "10px 0" }}>{g.text}</div>;
+        if (g.type === "note") return <p key={i} className="note-line">{g.text}</p>;
+        if (g.type === "cut") {
+          return (
+            <div key={i} className="banner" style={{ margin: "10px 0" }}>
+              <span style={{ flex: 1 }}>서버가 다시 켜지면서 답이 여기서 끊겼어요.</span>
+              {onResume && <button className="btn small" onClick={onResume}>이어서 하기</button>}
+            </div>
+          );
+        }
         return null;
       })}
-      {live && (!groups.length || groups.at(-1)?.type === "text") && <div className="activity"><span className="spin" />생각하는 중</div>}
+      {live && (!groups.length || groups.at(-1)?.type === "text") && <div className="activity"><span className="spin" />작업 중…</div>}
+      {!live && m.parts.some((p) => p.type === "text") && <CopyButton text={m.parts.map((p) => (p.type === "text" ? p.text : "")).join("\n\n").trim()} />}
     </div>
   );
 }
@@ -218,8 +275,25 @@ function Activity({ items, active }: { items: Extract<Part, { type: "tool" }>[];
 
 function collectLine(state: AppState | null) {
   const collect = state?.collect;
-  if (!collect?.configured) return "설정에 공동인증서를 두면 기업은행 거래가 자동으로 쌓입니다.";
-  if (collect.state === "running") return "기업은행에서 거래를 수집하는 중입니다.";
+  if (!collect?.configured) return "설정에 공동인증서를 두면 은행 거래와 현대카드 승인이 자동으로 쌓입니다.";
+  if (collect.state === "running") return "은행과 카드에서 거래를 수집하는 중입니다.";
   if (collect.state === "error") return collect.error ?? "마지막 수집에 실패했습니다.";
-  return collect.summary ?? "기업은행 수집이 대기 중입니다.";
+  return collect.summary ?? "은행 수집이 대기 중입니다.";
+}
+
+/** 답을 만드는 데 걸리고 있는 시간. 1초마다 올라간다. */
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const sec = Math.max(0, Math.floor((now - since) / 1000));
+  return <p className="elapsed">{sec >= 60 ? `${Math.floor(sec / 60)}분 ${sec % 60}초` : `${sec}초`} 작업 중</p>;
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button className="msg-action" aria-label="답 복사" onClick={async () => {
+      try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1400); } catch { /* 복사를 막아 둔 브라우저에서는 조용히 넘어간다 */ }
+    }}>{copied ? <span className="small">복사했어요</span> : <Icon.copy />}</button>
+  );
 }

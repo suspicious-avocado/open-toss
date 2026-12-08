@@ -1,6 +1,7 @@
 // 계좌·거래·보유종목 적재와 조회, 분류 적용.
 import { createHash } from "node:crypto";
 import { all, get, run, tx, now } from "./db.ts";
+import { listAssets } from "./assets.ts";
 import type { Category } from "./categories.ts";
 import {
   buildCandidates, decide, inputHash, normalizeDescription, sanitizeText,
@@ -9,7 +10,7 @@ import {
 
 const slug = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 12);
 
-export type AccountInput = { institution?: string; kind: "bank" | "savings" | "securities" | "loan" | "other"; name: string; numberTail?: string; balance: number };
+export type AccountInput = { institution?: string; kind: "bank" | "savings" | "securities" | "card" | "loan" | "other"; name: string; numberTail?: string; balance: number };
 export function accountKey(institution: string, name: string, numberTail?: string) {
   return `acc_${slug(`${institution}|${name}|${numberTail ?? ""}`)}`;
 }
@@ -109,13 +110,13 @@ export function upsertLoans(items: LoanInput[]) {
 export const today = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10); // 한국 날짜
 
 export function snapshotNetworth() {
-  const n = get<{ cash: number; investments: number; liabilities: number }>("SELECT * FROM v_networth")!;
+  const n = get<{ cash: number; investments: number; liabilities: number; property: number }>("SELECT * FROM v_networth")!;
   run(
-    `INSERT INTO networth_snapshot (as_of, cash, investments, liabilities) VALUES (?, ?, ?, ?)
-     ON CONFLICT(as_of) DO UPDATE SET cash = excluded.cash, investments = excluded.investments, liabilities = excluded.liabilities`,
-    today(), n.cash, n.investments, n.liabilities,
+    `INSERT INTO networth_snapshot (as_of, cash, investments, liabilities, property) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(as_of) DO UPDATE SET cash = excluded.cash, investments = excluded.investments, liabilities = excluded.liabilities, property = excluded.property`,
+    today(), n.cash, n.investments, n.liabilities, n.property,
   );
-  return { ...n, networth: n.cash + n.investments - n.liabilities };
+  return { ...n, networth: n.cash + n.investments + n.property - n.liabilities };
 }
 
 export function categories(): Category[] {
@@ -229,7 +230,7 @@ export function overview() {
   const accounts = all("SELECT id, institution, kind, name, number_tail, balance, updated_at FROM account ORDER BY kind, name");
   const holdings = all("SELECT h.*, a.name AS account FROM holding h JOIN account a ON a.id = h.account_id ORDER BY value DESC");
   const loans = all("SELECT * FROM loan ORDER BY balance DESC");
-  const n = get<{ cash: number; investments: number; liabilities: number }>("SELECT * FROM v_networth")!;
+  const n = get<{ cash: number; investments: number; liabilities: number; property: number }>("SELECT * FROM v_networth")!;
   const month = today().slice(0, 7);
   const monthly = all<{ month: string; spend: number; income: number }>(
     `SELECT month, SUM(CASE WHEN amount < 0 AND category_kind IN ('expense','pending') THEN -amount ELSE 0 END) AS spend,
@@ -244,14 +245,14 @@ export function overview() {
   )!;
   const lastSync = get<{ finished_at: string; summary: string }>("SELECT finished_at, summary FROM sync_run ORDER BY finished_at DESC LIMIT 1");
   return {
-    networth: n.cash + n.investments - n.liabilities, ...n, accounts, holdings, loans, month, monthly, byCategory,
+    networth: n.cash + n.investments + n.property - n.liabilities, ...n, accounts, holdings, loans, assets: listAssets(), month, monthly, byCategory,
     txnCount: counts.txns, pendingCount: counts.pending, lastSync: lastSync ?? null,
   };
 }
 
 /** 시뮬레이션 기본값으로 쓰는 실제 수치: 최근 완결된 달들의 평균 소비·소득. */
 export function financialBaseline() {
-  const n = get<{ cash: number; investments: number; liabilities: number }>("SELECT * FROM v_networth")!;
+  const n = get<{ cash: number; investments: number; liabilities: number; property: number }>("SELECT * FROM v_networth")!;
   const current = today().slice(0, 7);
   const months = all<{ month: string; spend: number; income: number }>(
     `SELECT month, SUM(CASE WHEN amount < 0 AND category_kind IN ('expense','pending') THEN -amount ELSE 0 END) AS spend,
@@ -262,7 +263,7 @@ export function financialBaseline() {
   const profile = Object.fromEntries(all<{ key: string; value: string }>("SELECT key, value FROM profile_fact").map((r) => [r.key, r.value]));
   const loanPayments = get<{ s: number }>("SELECT COALESCE(SUM(monthly_payment), 0) AS s FROM loan")!.s;
   return {
-    cash: n.cash, investments: n.investments, liabilities: n.liabilities, networth: n.cash + n.investments - n.liabilities,
+    cash: n.cash, investments: n.investments, liabilities: n.liabilities, property: n.property, networth: n.cash + n.investments + n.property - n.liabilities,
     avgMonthlySpend: avg("spend"), avgMonthlyIncome: avg("income"), monthsObserved: months.map((m) => m.month),
     monthlyLoanPayments: loanPayments, profile,
   };

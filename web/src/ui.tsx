@@ -1,5 +1,5 @@
 // 공용 UI 조각: 아이콘, 시트, 스위치, 마크다운, 차트.
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { num, won, wonShort } from "./api.ts";
 
 const I = (d: string) => () => (
@@ -18,17 +18,117 @@ export const Icon = {
   close: I("M6 6l12 12M18 6L6 18"),
   back: I("M15 5l-7 7 7 7"),
   trash: I("M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"),
+  chevron: I("M9 5l7 7-7 7"),
+  phone: I("M8.500 3h7A1.500 1.500 0 0 1 17 4.500v15a1.500 1.500 0 0 1-1.500 1.500h-7A1.500 1.500 0 0 1 7 19.500v-15A1.500 1.500 0 0 1 8.500 3zM11 18h2"),
+  bank: I("M4 9.500 12 5l8 4.500M5.500 10v7M10 10v7M14 10v7M18.500 10v7M4 19h16"),
+  chart: I("M5 19V11M10 19V5M15 19v-6M20 19V9"),
+  coin: I("M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM9.500 10l2.500 5 2.500-5M9 13h6"),
+  card: I("M4 7.500A1.500 1.500 0 0 1 5.500 6h13A1.500 1.500 0 0 1 20 7.500v9a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 16.500zM4 10h16"),
+  arrowDown: I("M12 5v14M6 13l6 6 6-6"),
+  file: I("M7 3.500h7l4 4V19a1.500 1.500 0 0 1-1.500 1.500h-9.500A1.500 1.500 0 0 1 5.500 19V5A1.500 1.500 0 0 1 7 3.500zM14 3.500V8h4"),
+  mic: I("M12 4a2.500 2.500 0 0 1 2.500 2.500v5a2.500 2.500 0 0 1-5 0v-5A2.500 2.500 0 0 1 12 4zM6.500 11.500a5.500 5.500 0 0 0 11 0M12 17v3"),
+  chevronDown: I("M6 9l6 6 6-6"),
+  copy: I("M9 9h10v11H9zM5 15V4h10"),
+  sendNow: I("M20 4L4 11l6 2.500L12.500 20zM10 13.500L20 4"),
+  install: I("M12 4v10M8 10.500l4 4 4-4M5 18.500h14"),
+  home: I("M4 11l8-6 8 6v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"),
+  car: I("M6 17v2M18 17v2M4 17h16v-4.500l-2-5.500H6l-2 5.500zM7.500 14h.01M16.500 14h.01"),
+  gem: I("M6 4h12l3 5-9 11L3 9zM3 9h18M9 4l-1 5 4 11 4-11-1-5"),
+  share: I("M12 15V4M8 8l4-4 4 4M6 12v6.500A1.500 1.500 0 0 0 7.500 20h9a1.500 1.500 0 0 0 1.500-1.500V12"),
+  more: I("M12 6v.01M12 12v.01M12 18v.01"),
 };
 
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+/** 앱 표지. 아이콘 파일(web/public/icon.svg)과 같은 그림이다. */
+export const Mark = () => (
+  <svg className="mark" viewBox="0 0 64 64" aria-hidden="true">
+    <rect width="64" height="64" rx="16" fill="#2f6bff" /><circle cx="32" cy="32" r="13" fill="none" stroke="#fff" strokeWidth="6" /><circle cx="32" cy="32" r="3.5" fill="#fff" />
+  </svg>
+);
+
+const TONES = ["blue", "teal", "green", "orange", "purple", "red"];
+/** 이름 첫 글자를 넣은 둥근 네모. 같은 이름은 늘 같은 색이 된다. */
+export function Avatar({ name, icon, tone }: { name: string; icon?: ReactNode; tone?: string }) {
+  let hash = 0;
+  for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
+  const color = tone ?? TONES[hash % TONES.length];
+  return <span className="avatar" style={{ "--tone": `var(--c-${color})` } as CSSProperties} aria-hidden="true">{icon ?? [...name.trim()][0] ?? "·"}</span>;
+}
+
+/** 서버가 계산한 QR 무늬(행마다 0·1 문자열)를 그린다. 스캔이 되도록 늘 흰 바탕에 검은 무늬로 둔다. */
+export function QrCode({ rows, label }: { rows: string[]; label: string }) {
+  const n = rows.length;
+  const d = rows.map((row, y) => [...row].map((cell, x) => (cell === "1" ? `M${x} ${y}h1v1h-1z` : "")).join("")).join("");
+  return <div className="qr"><svg viewBox={`-1 -1 ${n + 2} ${n + 2}`} role="img" aria-label={label} shapeRendering="crispEdges"><path d={d} fill="#000" /></svg></div>;
+}
+
+/** 움직임을 줄이라고 설정한 기기인지. 그러면 숫자 올리기 같은 연출을 건너뛴다. */
+export const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** 닫히는 움직임에 걸리는 시간. styles.css의 --t 와 같게 둔다. */
+const LEAVE_MS = 200;
+
+/**
+ * 닫을 때 바로 사라지지 않고 내려가는 움직임을 보여 준 뒤 닫는다.
+ * 돌려주는 close를 부르면 leaving이 참이 되고, 움직임이 끝난 뒤 onClose가 불린다.
+ */
+export function useLeaving(onClose: () => void) {
+  const [leaving, setLeaving] = useState(false);
+  const done = useRef(onClose);
+  done.current = onClose;
+  const close = () => {
+    if (leaving) return;
+    if (reducedMotion()) return done.current();
+    setLeaving(true);
+    // 같은 부품이 다시 열릴 수 있으므로 닫은 뒤에는 표시를 되돌려 둔다.
+    setTimeout(() => { done.current(); setLeaving(false); }, LEAVE_MS);
+  };
+  return { leaving, close };
+}
+
+/** 아래에서 올라오는 시트. 안에서 닫아야 하면 children을 함수로 주고 받은 close를 부른다. */
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode | ((close: () => void) => ReactNode) }) {
+  const { leaving, close } = useLeaving(onClose);
   return (
-    <div className="sheet-back" onClick={onClose}>
+    <div className={`sheet-back${leaving ? " leaving" : ""}`} onClick={close}>
       <div className="sheet" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
           <h2>{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="닫기"><Icon.close /></button>
+          <button className="icon-btn" onClick={close} aria-label="닫기"><Icon.close /></button>
         </div>
-        <div className="sheet-body">{children}</div>
+        <div className="sheet-body">{typeof children === "function" ? children(close) : children}</div>
+      </div>
+    </div>
+  );
+}
+
+/** 금액이 바뀌면 이전 값에서 새 값으로 부드럽게 올라간다. 처음 나타날 때도 같다. */
+export function CountUp({ value, format }: { value: number; format: (n: number) => string }) {
+  const [shown, setShown] = useState(() => (reducedMotion() ? value : 0));
+  const from = useRef(shown);
+  useEffect(() => {
+    if (reducedMotion() || from.current === value) { from.current = value; return setShown(value); }
+    const start = performance.now(), begin = from.current, span = 520;
+    let frame = 0;
+    const step = (t: number) => {
+      const p = Math.min(1, (t - start) / span);
+      const eased = 1 - Math.pow(1 - p, 4); // 빠르게 다가가 천천히 멈춘다
+      const next = begin + (value - begin) * eased;
+      from.current = next;
+      setShown(next);
+      if (p < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [value]);
+  return <>{format(shown)}</>;
+}
+
+/** 데이터를 받는 동안 보여 주는 자리 표시. 빈 화면이 번쩍 바뀌지 않게 한다. */
+export function Skeleton({ title }: { title?: string }) {
+  return (
+    <div className="view" aria-busy="true">
+      {title && <header className="top"><h1>{title}</h1></header>}
+      <div className="scroll">
+        {[132, 188, 104].map((h) => <div className="card skeleton" key={h} style={{ height: h }} />)}
       </div>
     </div>
   );
@@ -116,7 +216,7 @@ export function SeriesChart({ data, kind, format }: { data: Point[]; kind: "bar"
       <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={data.map((d) => `${d.label} ${fmt(d.value, format)}`).join(", ")}>
         <line className="grid" x1={padL} x2={W - padR} y1={y(0)} y2={y(0)} />
         <text x={padL} y={padT + 2}>{fmt(max, format, true)}</text>
-        {kind === "line" && <polyline className="line" points={data.map((d, i) => `${x(i)},${y(d.value)}`).join(" ")} />}
+        {kind === "line" && <polyline className="line" pathLength={1} points={data.map((d, i) => `${x(i)},${y(d.value)}`).join(" ")} />}
         {data.map((d, i) => {
           const top = Math.min(y(d.value), y(0)), h = Math.max(1, Math.abs(y(d.value) - y(0)));
           return (
