@@ -1,3 +1,5 @@
+<p align="center"><img src="web/public/icons/icon-192.png" width="88" height="88" alt="open-toss 아이콘"></p>
+
 # open-toss
 
 내 컴퓨터에서 돌아가는 오픈소스 개인 금융 에이전트입니다.
