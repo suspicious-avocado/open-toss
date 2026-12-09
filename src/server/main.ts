@@ -12,12 +12,15 @@ import { handleMcp, toolsFor } from "../agent/mcp.ts";
 import type { EngineName } from "../agent/engines.ts";
 import * as jobs from "../agent/jobs.ts";
 import { recentRuns } from "../agent/runs.ts";
+import { commitImport, previewImport } from "../collect/import-file.ts";
 import { collectStatus, onCollected, refreshCredentialStatus, runIbkCollect } from "../collect/run.ts";
 import { startIbkSchedule } from "../collect/schedule.ts";
+import { MAX_FILE_BYTES } from "../collect/tabular.ts";
 import { seedDemoLedger } from "../demo/seed.ts";
 import { autostartStatus, disableAutostart, enableAutostart } from "./autostart.ts";
 import * as chat from "./chat.ts";
 import { createDeviceRegistry, deviceLabel, formatCode, PairingError, type DeviceInfo } from "./devices.ts";
+import { dropImport, pruneImports, readImport, stashImport } from "./imports.ts";
 import { candidateEndpoints, classifySource, lanAddresses, tailnetAddresses, tailscaleHttpsUrl, type SourceClass } from "./network.ts";
 import { createLogos } from "./logos.ts";
 import { settings, updateSettings } from "./settings.ts";
@@ -62,6 +65,18 @@ async function readJson(req: IncomingMessage): Promise<any> {
   } catch {
     throw new HttpError(400, "JSON 형식이 아닙니다.");
   }
+}
+
+/** 파일 그대로 온 요청 본문을 읽는다. 한도를 넘으면 받다가 멈춘다. */
+async function readBytes(req: IncomingMessage, limit: number, tooBig: string): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > limit) throw new HttpError(413, tooBig);
+    chunks.push(c as Buffer);
+  }
+  return Buffer.concat(chunks);
 }
 
 const json = (res: ServerResponse, body: unknown, status = 200) => {
@@ -280,6 +295,23 @@ route("GET", "/api/logos/:id", async ({ res, params }) => {
   return STREAMING;
 });
 
+// ── 거래 파일 가져오기 (은행·카드사에서 내려받은 엑셀·CSV) ───────────────
+// 파일 올리기와 미리보기(POST /api/import/preview)는 아래 handle()에서 따로 받는다(JSON이 아니라 파일 그대로 오므로).
+// 올린 파일은 데이터 폴더의 tmp에 잠깐 두고, 넣고 나면 지운다.
+route("POST", "/api/import/remap", ({ body }) => {
+  // 종류나 열을 고친 대로 다시 읽어 보여 준다.
+  const file = readImport(body.id);
+  return { id: body.id, name: file.name, ...previewImport(file, { kind: body.kind, mapping: body.mapping }) };
+});
+route("POST", "/api/import/commit", ({ body }) => {
+  const result = commitImport(readImport(body.id), {
+    institution: body.institution, accountName: body.accountName, kind: body.kind,
+    numberTail: body.numberTail, balance: body.balance, mapping: body.mapping,
+  });
+  dropImport(body.id);
+  return result;
+});
+
 // ── 직접 적는 자산 (집·보증금, 자동차 등) ────────────────────────────────
 route("POST", "/api/assets", ({ body }) => {
   const saved = assets.saveAsset({ id: typeof body.id === "string" ? body.id : undefined, kind: body.kind, name: body.name, value: body.value, tenure: body.tenure, memo: body.memo });
@@ -434,6 +466,22 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         json(res, saveUpload(name, Buffer.concat(chunks)));
         return;
       }
+      if (path === "/api/import/preview" && req.method === "POST") {
+        if (!who) throw new HttpError(401, "연결되지 않은 기기입니다.");
+        const data = await readBytes(req, MAX_FILE_BYTES, "파일이 너무 큽니다. 10MB까지 가져올 수 있어요. 기간을 나눠서 내려받아 주세요.");
+        let name = "파일";
+        try { name = decodeURIComponent(header(req, "x-file-name")) || name; } catch { /* 이름을 읽지 못하면 기본 이름을 쓴다 */ }
+        const id = stashImport(name, data);
+        try {
+          const file = readImport(id);
+          json(res, { id, name: file.name, ...previewImport(file) });
+        } catch (e) {
+          // 읽지 못한 파일은 남겨 두지 않는다.
+          dropImport(id);
+          throw e;
+        }
+        return;
+      }
       for (const r of routes) {
         const m = r.method === req.method ? path.match(r.pattern) : null;
         if (!m) continue;
@@ -509,6 +557,7 @@ jobs.onRoutineDone(({ title, text, result }) => {
 });
 jobs.startScheduler();
 setInterval(() => { try { pruneUploads(); } catch { /* 다음에 다시 */ } }, 6 * 60 * 60_000).unref();
+setInterval(() => { try { pruneImports(); } catch { /* 다음에 다시 */ } }, 5 * 60_000).unref();
 
 const main = newServer();
 main.once("error", (error: NodeJS.ErrnoException) => {

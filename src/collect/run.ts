@@ -8,6 +8,7 @@ import { DATA_DIR, newId, now, run } from "../core/db.ts";
 import { snapshotNetworth } from "../core/ledger.ts";
 import { collectHyundaiCard } from "./card.ts";
 import { credentialStatus, loadIbkSecrets, openTossHome, type CredentialStatus, type PasswordSource } from "./credentials.ts";
+import { notifyCollected, onCollected } from "./hooks.ts";
 import { importIbkCollection } from "./import-ibk.ts";
 
 export const COLLECT_INTERVAL_MS = 3 * 60 * 60 * 1000;
@@ -30,10 +31,8 @@ export type CollectStatus = {
 type StoredStatus = Omit<CollectStatus, "configured" | "passwordSource" | "nextAt">;
 
 let inflight = false;
-type Collected = { inserted: number; finishedAt: string };
-const collectedHooks: ((done: Collected) => void)[] = [];
-/** 수집이 끝나 새 거래가 들어왔을 때 할 일(자동 분류 등)을 붙인다. */
-export const onCollected = (hook: (done: Collected) => void) => { collectedHooks.push(hook); };
+/** 수집이 끝나 새 거래가 들어왔을 때 할 일(자동 분류 등)을 붙인다. 파일 가져오기도 같은 자리를 쓴다. */
+export { onCollected };
 let memory: StoredStatus = readStored();
 
 function readStored(): StoredStatus {
@@ -130,9 +129,7 @@ export async function runIbkCollect(input: {
   let cardDone = false;
   let summary: string | null = previous.summary;
   let inserted = 0;
-  const notify = (finishedAt: string) => {
-    for (const hook of collectedHooks) { try { hook({ inserted, finishedAt }); } catch { /* 뒤처리 실패가 수집 결과를 바꾸지 않게 */ } }
-  };
+  const notify = (finishedAt: string) => notifyCollected({ inserted, finishedAt });
   try {
     locked = await acquireLock();
     if (!locked) {
