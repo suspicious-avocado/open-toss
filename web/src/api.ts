@@ -127,6 +127,8 @@ export type Engine = "claude" | "codex";
 export type CollectStatus = {
   state: "idle" | "running" | "ok" | "error";
   configured: boolean;
+  /** 인증서 비밀번호가 어디에 있는지. "file"이면 예전 방식의 평문 파일이다. */
+  passwordSource?: "env" | "keychain" | "dpapi" | "secret-service" | "file" | null;
   startedAt: string | null;
   finishedAt: string | null;
   summary: string | null;

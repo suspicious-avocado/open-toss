@@ -73,8 +73,13 @@ export function Settings({ state, session, refreshState, onThemeChanged, onLeft 
             <div className="main"><div className="title">IBK기업은행</div><div className="sub">공동인증서 · 오픈뱅킹 연결 계좌</div></div>
           </div>
           <p className="note">
-            개인 공동인증서로 기업은행과 오픈뱅킹에 연결된 계좌를 읽습니다. 인증서는 이 컴퓨터의 <code>~/.open-toss/ibk-npki</code>에 두고, 비밀번호는 <code>~/.open-toss/ibk-cert.json</code>에 둡니다. 파일은 소유자만 읽을 수 있어야 합니다.
+            개인 공동인증서로 기업은행과 오픈뱅킹에 연결된 계좌를 읽습니다. 인증서는 이 컴퓨터의 <code>~/.open-toss/ibk-npki</code>에 두고, 비밀번호는 운영체제의 비밀 보관소(macOS 키체인, Windows 자격 보호)에 둡니다. 터미널에서 <code>npm run secret -- set ibk-cert</code>로 넣습니다.
           </p>
+          {collect.passwordSource === "file" && (
+            <p className="note-line">
+              인증서 비밀번호가 아직 평문 파일(<code>ibk-cert.json</code>)에 있습니다. 터미널에서 <code>npm run secret -- migrate ibk-cert</code>를 실행하면 비밀 보관소로 옮기고 파일을 지웁니다.
+            </p>
+          )}
           <div className="row">
             <Avatar name="현대카드" icon={<Icon.card />} tone="blue" />
             <div className="main"><div className="title">현대카드</div><div className="sub">같은 공동인증서 · 승인 내역</div></div>
