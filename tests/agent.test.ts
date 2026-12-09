@@ -578,3 +578,15 @@ test("질문 카드 도구는 사용자가 보고 있는 채팅에만 열린다.
   assert.ok(late.isError && late.content[0].text.includes("답하는 동안에만 물을 수 있습니다"));
   assert.deepEqual(asksOf(idle), []);
 });
+
+test("지침: 사용자에게 물을 때는 질문 카드를 쓰게 하고, 글로 물어보라던 옛 문장과 어긋나지 않는다", async () => {
+  const { systemPrompt } = await import("../src/agent/prompt.ts");
+  const prompt = systemPrompt();
+  const section = prompt.slice(prompt.indexOf("# 사용자에게 물을 때"), prompt.indexOf("# 데이터"));
+  for (const phrase of ["ask_user", "get_profile", "한 번에 4개까지", "가정을 밝히고", "2~5개", "kind=amount", "kind=number", "한 문장으로 답변을 끝냅니다", "set_profile", "다시 묻지 않고", "글로 물어도 됩니다", "도구 목록에 없으면"]) {
+    assert.ok(section.includes(phrase), phrase);
+  }
+  // 다른 절은 이 규칙을 가리킨다. 따로 "물어본다"고만 적어 둔 문장은 남기지 않는다.
+  assert.doesNotMatch(prompt, /없으면 물어본 뒤|없으면 질문\)|않았으면 물어봅니다/);
+  assert.ok(prompt.split('"사용자에게 물을 때"대로').length >= 5);
+});
