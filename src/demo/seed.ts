@@ -1,6 +1,7 @@
 // 데모 모드의 가짜 원장. 폰이나 은행에는 접속하지 않는다.
 import { get, newId, now, run } from "../core/db.ts";
-import { replaceHoldings, snapshotNetworth, upsertAccounts, upsertTransactions } from "../core/ledger.ts";
+import { saveAsset } from "../core/assets.ts";
+import { replaceHoldings, snapshotNetworth, upsertAccounts, upsertLoans, upsertTransactions } from "../core/ledger.ts";
 
 function rng(seed: number) {
   return () => {
@@ -26,9 +27,24 @@ const MONTHLY: [number, string, number][] = [
 const ON_CARD: Record<string, number> = { "배달의민족": 0, "쿠팡이츠": 0, "카카오T택시": 0, "CGV 강남": 0, "올리브영 강남점": 1, "무신사": 1 };
 const CARDS = [{ name: "데모카드 M", numberTail: "4242" }, { name: "데모카드 ZERO", numberTail: "7781" }, { name: "데모 체크카드", numberTail: "3305" }];
 
+/**
+ * "돈이 필요할 때"를 보여 주기 위한 가짜 값: 대출 하나, 사용자가 알려 준 것으로 치는 신용점수·연소득·고용 형태, 담보가 될 수 있는 자산 하나.
+ * 대출·개인 정보·직접 적은 자산이 하나도 없을 때만 넣는다 (예전에 만든 데모 폴더에도 한 번 채워진다).
+ */
+function seedBorrowingDemo() {
+  if (get("SELECT 1 FROM loan") || get("SELECT 1 FROM profile_fact") || get("SELECT 1 FROM asset")) return;
+  // 1,800만원, 연 5.8%, 60개월 원리금균등이면 월 약 34만 6천원.
+  upsertLoans([{ institution: "데모은행", name: "직장인 신용대출", balance: 18_000_000, rate: 0.058, monthlyPayment: 346_000 }]);
+  for (const [key, value] of [["credit_score", "870"], ["annual_income", "62000000"], ["employment_type", "정규직"], ["housing_status", "월세"]]) {
+    run("INSERT OR IGNORE INTO profile_fact (key, value, source, updated_at) VALUES (?, ?, 'user', ?)", key, value, now());
+  }
+  saveAsset({ kind: "other", name: "보험 해지환급금", value: 6_200_000, memo: "데모 종신보험" });
+  snapshotNetworth();
+}
+
 /** 계좌가 없을 때만 같은 가짜 데이터를 채운다. */
 export function seedDemoLedger() {
-  if (get("SELECT 1 FROM account")) return;
+  if (get("SELECT 1 FROM account")) return seedBorrowingDemo();
   const rand = rng(20261206);
   const days = 110;
   const end = new Date(Date.UTC(2026, 11, 5));
@@ -72,6 +88,7 @@ export function seedDemoLedger() {
     { symbol: "005930", name: "삼성전자", quantity: 42, avgPrice: 71_500, currentPrice: 78_300, value: 42 * 78_300 },
     { symbol: "133690", name: "TIGER 미국나스닥100", quantity: 15, avgPrice: 118_400, currentPrice: 132_800, value: 15 * 132_800 },
   ]);
+  seedBorrowingDemo();
   snapshotNetworth();
   run("INSERT INTO sync_run (id, finished_at, summary) VALUES (?, ?, ?)", newId("sync"), now(), "데모 데이터");
 }
