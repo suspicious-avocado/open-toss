@@ -140,7 +140,7 @@ export function Settings({ state, session, refreshState, onThemeChanged, onLeft 
             <div className="main">
               <div className="title" style={{ whiteSpace: "normal" }}>웹에서 찾아보기</div>
               <div className="sub" style={{ whiteSpace: "normal", lineHeight: 1.45 }}>
-                {s.webResearchLocked ? "환경 변수로 꺼 두었습니다. " : ""}금리·상품을 물으면 이 컴퓨터의 Chrome으로 네이버·구글에서 찾아봅니다. 검색어는 그 사이트로 나갑니다.
+                {s.webResearchLocked ? "환경 변수로 꺼 두었습니다. " : ""}금리·상품을 물으면 이 컴퓨터의 Chrome으로 네이버·구글에서 찾아보고, 집값을 물으면 국토교통부 실거래가를 조회합니다. 검색어와 조회하는 지역은 그 사이트로 나갑니다.
               </div>
             </div>
             {/* 환경 변수(OPEN_TOSS_WEB=off)로 꺼 둔 동안에는 설정과 상관없이 꺼져 있고, 화면에서 켤 수 없다. */}

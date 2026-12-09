@@ -17,6 +17,7 @@ const TOOL_LABEL: Record<string, string> = {
   save_alert: "알림 만들기", list_alerts: "알림 확인", delete_alert: "알림 삭제",
   save_routine: "루틴 만들기", list_routines: "루틴 확인", delete_routine: "루틴 삭제",
   borrowing_snapshot: "대출 여건 확인", simulate_borrowing: "빌리는 경로 계산", web_search: "웹에서 찾아보는 중", web_read: "페이지 읽는 중",
+  real_estate_regions: "지역 이름 확인하는 중", real_estate_trades: "실거래가 찾아보는 중", simulate_home_financing: "집 살 자금 계획 계산",
   ask_user: "물어볼 내용 정리",
 };
 // http 주소에서는 crypto.randomUUID를 쓸 수 없어 직접 만든다. 같은 메시지를 두 번 받지 않게 하는 번호다.
