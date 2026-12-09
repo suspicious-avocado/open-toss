@@ -51,6 +51,38 @@ export async function uploadFile(file: File): Promise<UploadInfo> {
   return data as UploadInfo;
 }
 
+// ── 거래 파일 가져오기 (은행·카드사에서 내려받은 엑셀·CSV) ───────────────
+export type ImportKind = "bank" | "savings" | "card" | "securities" | "other";
+export type ImportColumn = "date" | "time" | "out" | "in" | "amount" | "cancelAmount" | "type" | "description" | "summary" | "counterparty" | "memo" | "balance";
+/** 역할 → 열 번호(0부터). 고칠 때 null은 "이 역할의 열은 없다"는 뜻이다. */
+export type ImportMapping = Partial<Record<ImportColumn, number | null>>;
+export type ImportRow = { occurredAt: string; amount: number; description: string; counterparty?: string; balanceAfter?: number };
+export type ImportPreview = {
+  id: string; name: string; format: "csv" | "xlsx" | "html"; kind: ImportKind; kindGuess: "bank" | "card";
+  headerRow: number; headers: string[]; mapping: ImportMapping;
+  totalRows: number; parsedRows: number; skippedRows: number; skipped: { row: number; reason: string; text: string }[];
+  dateRange: { from: string; to: string } | null; sumIn: number; sumOut: number; sample: ImportRow[];
+  latestBalance: number | null; suggested: { institution?: string; numberTail?: string }; warnings: string[];
+};
+export type ImportResult = {
+  accountId: string; institution: string; accountName: string; kind: ImportKind; numberTail: string | null;
+  received: number; inserted: number; duplicates: number; skippedRows: number; balance: number;
+};
+export const IMPORT_MAX_BYTES = 10 * 1024 * 1024;
+/** 거래 파일을 올려, 무엇을 어떻게 읽었는지 돌려받는다. 원장에는 아직 넣지 않는다. */
+export async function previewImportFile(file: File): Promise<ImportPreview> {
+  if (file.size > IMPORT_MAX_BYTES) throw new ApiError(413, "파일이 너무 큽니다. 10MB까지 가져올 수 있어요. 기간을 나눠서 내려받아 주세요.");
+  let res: Response;
+  try {
+    res = await fetch("/api/import/preview", { method: "POST", headers: { "content-type": "application/octet-stream", "x-file-name": encodeURIComponent(file.name) }, body: file });
+  } catch {
+    throw new ApiError(0, "파일을 올리지 못했습니다. 연결을 확인해 주세요.");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, data.error ?? `파일을 읽지 못했습니다 (${res.status})`);
+  return data as ImportPreview;
+}
+
 export type Part =
   | { type: "text"; text: string }
   | { type: "file"; id: string; name: string; kind: UploadInfo["kind"] }

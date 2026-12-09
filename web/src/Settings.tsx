@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type AppState, type Autostart, type Device, type Endpoint, type PhoneStatus, type Run, type Session } from "./api.ts";
 import { BellButton } from "./Bell.tsx";
+import { ImportCard } from "./Import.tsx";
 import { canPromptInstall, installOffered, installOrGuide, isStandalone, watchInstall } from "./install.ts";
 import { DEMO_UNAVAILABLE } from "./static-demo/labels.ts";
 import { getTheme, setTheme, type Theme } from "./theme.ts";
@@ -95,6 +96,8 @@ export function Settings({ state, session, refreshState, onThemeChanged, onLeft 
             </div>
           </details>
         </section>
+
+        <ImportCard />
 
         <div className="card">
           <div className="card-title" style={{ paddingTop: 0 }}>AI 구독</div>

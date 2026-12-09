@@ -467,3 +467,32 @@ details summary { transition: color var(--t-fast) var(--ease); }
 .msg-action { margin-top: 8px; height: 32px; min-width: 32px; padding: 0 6px; border-radius: 9px; color: var(--ink-3); display: inline-grid; place-items: center; transition: background-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }
 .msg-action:active { background: var(--fill); transform: scale(0.94); }
 .msg-action svg { width: 19px; height: 19px; }
+
+/* ── 거래 파일 가져오기 (Import.tsx) ───────────────────────────────────────
+   단계(고르기 → 읽는 중 → 확인 → 결과)가 바뀔 때 앞 단계는 옅어지며 사라지고, 다음 단계가 아래에서 떠오른다. */
+.imp-step { animation: rise-in var(--t-slow) var(--ease) backwards; }
+.imp-step.leaving { animation: fade-out var(--t) var(--ease-in) forwards; pointer-events: none; }
+.imp-facts { list-style: none; margin: 14px 0 18px; padding: 0; display: grid; gap: 8px; }
+.imp-facts li { background: var(--fill); border-radius: 14px; padding: 12px 14px; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+.imp-skel { border-radius: 16px; margin-top: 12px; }
+.imp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 종류나 열을 고쳐 다시 읽는 동안 앞의 결과를 흐리게 남겨 둔다. */
+.imp-read { transition: opacity var(--t) var(--ease); }
+.imp-read.busy { opacity: 0.5; }
+.imp-step .section-title { margin: 26px 0 10px; }
+.imp-step .chip:not(.on) { background: var(--fill); }
+.imp-step .row .title.in { color: var(--brand-text); }
+.imp-rows .row { animation: rise-in var(--t) var(--ease) backwards; }
+.imp-rows .row:nth-child(2) { animation-delay: 40ms; } .imp-rows .row:nth-child(3) { animation-delay: 80ms; }
+.imp-rows .row:nth-child(4) { animation-delay: 120ms; } .imp-rows .row:nth-child(5) { animation-delay: 160ms; }
+.imp-rows .row:nth-child(n + 6) { animation-delay: 200ms; }
+.imp-fold { margin-top: 14px; border-top: 1px solid var(--line); }
+.imp-fold summary { min-height: 44px; padding-top: 14px; cursor: pointer; font-size: 15px; font-weight: 600; color: var(--ink-2); }
+.imp-skip { padding: 9px 0; font-size: 14px; line-height: 1.45; }
+.imp-skip + .imp-skip { border-top: 1px solid var(--line); }
+.imp-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.imp-cols .field { margin-top: 12px; min-width: 0; }
+select.input { padding: 0 12px; font-size: 15px; text-overflow: ellipsis; cursor: pointer; }
+select.input:disabled { opacity: 0.6; }
+/* 주된 버튼은 내용이 길어도 시트 아래쪽에 붙어 있다. */
+.imp-foot { position: sticky; bottom: 0; z-index: 1; background: var(--card); margin: 18px 0 -14px; padding: 10px 0 14px; transition: background-color var(--t) var(--ease); }
