@@ -10,6 +10,7 @@ import { collectHyundaiCard } from "./card.ts";
 import { credentialStatus, loadIbkSecrets, openTossHome, type CredentialStatus, type PasswordSource } from "./credentials.ts";
 import { notifyCollected, onCollected } from "./hooks.ts";
 import { importIbkCollection } from "./import-ibk.ts";
+import { runSteps } from "./steps.ts";
 
 export const COLLECT_INTERVAL_MS = 3 * 60 * 60 * 1000;
 const homeDir = openTossHome();
@@ -125,11 +126,6 @@ export async function runIbkCollect(input: {
   const startedAt = new Date().toISOString();
   persist({ ...previous, state: "running", startedAt, error: null });
   let locked = false;
-  let bankSaved = false;
-  let cardDone = false;
-  let summary: string | null = previous.summary;
-  let inserted = 0;
-  const notify = (finishedAt: string) => notifyCollected({ inserted, finishedAt });
   try {
     locked = await acquireLock();
     if (!locked) {
@@ -140,46 +136,52 @@ export async function runIbkCollect(input: {
     if (!input.check && !(await refreshCredentialStatus()).configured) throw new Error("공동인증서 파일과 비밀번호를 확인하세요.");
     const secrets = input.check ? {} : await loadIbkSecrets();
     const headless = process.env.OPEN_TOSS_IBK_HEADED === "1" ? false : true;
-    const result = await collectIbkPersonalOpenbank({
-      from: input.from, to: input.to, confirmLockoutRisk: !input.check, dryRun: !!input.check, headless,
-    }, secrets);
-    if (result.dryRun) {
-      const inspection = result.inspection;
-      const ready = !!inspection?.loginPage && !!inspection.certificateLoginFunction && !!inspection.delfinoLoginFunction && !!inspection.nonceEndpoint;
-      if (!ready) throw new Error("기업은행 로그인 화면 구조를 확인하지 못했습니다.");
-      summary = "기업은행 로그인 화면 확인";
-    } else {
-      const collection = result.collection;
-      if (!collection) throw new Error("수집 결과가 없습니다.");
-      const imported = importIbkCollection(collection);
-      inserted = imported.inserted;
-      bankSaved = true;
-      summary = `기업은행 수집 · 계좌 ${imported.accounts} · 신규 ${imported.inserted}건 · 중복 ${imported.duplicates}건`;
-      snapshotNetworth();
-      boards.checkinGoals();
-      boards.evaluateAlerts();
-    }
-    const card = await collectHyundaiCard({
-      check: !!input.check, from: input.from, to: input.to, headless, secrets,
-    });
-    cardDone = true;
-    summary = `${summary} · ${card.summary}`;
-    inserted += card.inserted;
+    // 기관마다 따로 돈다. 하나가 실패해도 나머지는 수집하고, 실패한 기관은 이 실행에서 다시 로그인하지 않는다.
+    const outcome = await runSteps([
+      {
+        name: "기업은행",
+        run: async () => {
+          const result = await collectIbkPersonalOpenbank({
+            from: input.from, to: input.to, confirmLockoutRisk: !input.check, dryRun: !!input.check, headless,
+          }, secrets);
+          if (result.dryRun) {
+            const inspection = result.inspection;
+            const ready = !!inspection?.loginPage && !!inspection.certificateLoginFunction && !!inspection.delfinoLoginFunction && !!inspection.nonceEndpoint;
+            if (!ready) throw new Error("기업은행 로그인 화면 구조를 확인하지 못했습니다.");
+            return { summary: "기업은행 로그인 화면 확인", inserted: 0, saved: false };
+          }
+          const collection = result.collection;
+          if (!collection) throw new Error("수집 결과가 없습니다.");
+          const imported = importIbkCollection(collection);
+          return {
+            summary: `기업은행 수집 · 계좌 ${imported.accounts} · 신규 ${imported.inserted}건 · 중복 ${imported.duplicates}건`,
+            inserted: imported.inserted, saved: true,
+          };
+        },
+      },
+      {
+        name: "현대카드",
+        run: async () => {
+          const card = await collectHyundaiCard({ check: !!input.check, from: input.from, to: input.to, headless, secrets });
+          return { summary: card.summary, inserted: card.inserted, saved: !input.check };
+        },
+      },
+    ], publicError);
     const finishedAt = new Date().toISOString();
-    if (!result.dryRun) {
+    if (outcome.savedAny) {
       snapshotNetworth();
       boards.checkinGoals();
       boards.evaluateAlerts();
-      run("INSERT INTO sync_run (id, finished_at, summary) VALUES (?, ?, ?)", newId("sync"), now(), summary);
-      notify(finishedAt);
+      run("INSERT INTO sync_run (id, finished_at, summary) VALUES (?, ?, ?)", newId("sync"), now(), outcome.summary);
+      notifyCollected({ inserted: outcome.inserted, finishedAt });
     }
-    persist({ state: "ok", startedAt, finishedAt, summary, error: null });
+    // 모두 실패했으면 지난 요약을 남겨 두고, 하나라도 됐으면 이번 결과를 보인다.
+    const summary = outcome.succeeded.length ? outcome.summary : previous.summary;
+    const error = outcome.failed.length ? outcome.failed.map((f) => `${f.name}: ${f.error}`).join(" / ").slice(0, 400) : null;
+    persist({ state: error ? "error" : "ok", startedAt, finishedAt, summary, error });
     return finishedStatus();
   } catch (error) {
-    const finishedAt = new Date().toISOString();
-    const failedSummary = bankSaved && !cardDone && summary ? `${summary} · 현대카드 수집 실패` : previous.summary;
-    persist({ state: "error", startedAt, finishedAt, summary: failedSummary, error: publicError(error) });
-    if (bankSaved && !cardDone && inserted > 0) notify(finishedAt);
+    persist({ state: "error", startedAt, finishedAt: new Date().toISOString(), summary: previous.summary, error: publicError(error) });
     return finishedStatus();
   } finally {
     inflight = false;

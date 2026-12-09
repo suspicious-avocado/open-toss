@@ -26,7 +26,11 @@ async function main() {
     console.log("이미 수집이 진행 중입니다.");
     return;
   }
-  if (status.state === "error") throw new Error(status.error ?? "수집에 실패했습니다.");
+  // 기관마다 따로 돌기 때문에 일부만 실패할 수 있다. 성공한 쪽의 요약도 함께 보인다.
+  if (status.state === "error") {
+    if (status.summary) console.log(status.summary);
+    throw new Error(status.error ?? "수집에 실패했습니다.");
+  }
   console.log(status.summary ?? collectStatus().summary ?? "완료");
 }
 
