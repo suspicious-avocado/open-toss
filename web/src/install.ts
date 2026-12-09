@@ -60,8 +60,8 @@ export function snooze(kind: PromptKind) {
   } catch { /* 저장하지 못하면 다음에 다시 묻는다 */ }
 }
 
-/** "홈 화면에 추가"를 보여 줄 만한 곳인지: 이미 앱으로 열었으면 아니고, 컴퓨터에서는 바로 설치할 수 있을 때만. */
-export const installOffered = () => !isStandalone() && !wasInstalled() && (platform() !== "other" || canPromptInstall());
+/** "홈 화면에 추가"를 보여 줄 만한 곳인지: 이미 앱으로 열었으면 아니고, 컴퓨터에서는 바로 설치할 수 있을 때만. 정적 데모에서는 권하지 않는다. */
+export const installOffered = () => !__STATIC_DEMO__ && !isStandalone() && !wasInstalled() && (platform() !== "other" || canPromptInstall());
 
 /** 버튼을 눌렀을 때: 바로 설치할 수 있으면 브라우저의 설치 창을 띄우고, 아니면 누르는 순서를 보여 준다. */
 export async function installOrGuide() {

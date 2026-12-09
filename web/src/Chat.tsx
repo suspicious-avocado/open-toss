@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type AppState, type Message, type Part, type QueueItem, type UploadInfo } from "./api.ts";
+import { api, openEvents, type AppState, type Message, type Part, type QueueItem, type UploadInfo } from "./api.ts";
 import { Composer } from "./Composer.tsx";
 import { installOffered, installOrGuide, watchInstall } from "./install.ts";
+import { DEMO_NOTICE } from "./static-demo/labels.ts";
+import { SUGGESTIONS } from "./suggestions.ts";
 import { Icon, Mark, Markdown, Sheet } from "./ui.tsx";
 import type { Outbox } from "./App.tsx";
 
@@ -17,14 +19,6 @@ const TOOL_LABEL: Record<string, string> = {
 // http 주소에서는 crypto.randomUUID를 쓸 수 없어 직접 만든다. 같은 메시지를 두 번 받지 않게 하는 번호다.
 const newClientId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const label = (name: string) => TOOL_LABEL[name] ?? name;
-
-const SUGGESTIONS: [string, string][] = [
-  ["소비 분석", "이번 달 소비 내역 분석해 줘"],
-  ["재무 인사이트", "지금 퇴사하면 몇 년 동안 생활할 수 있을까?"],
-  ["목표 플랜", "3년 안에 15억짜리 아파트를 사고 싶어. 계획 세워 줘"],
-  ["저축 계획", "매달 100만원씩 투자하려면 지금 속도로는 어떤 계획이 필요할까?"],
-  ["소득 만들기", "목표 달성에 필요한 추가 소득과 내가 할 수 있는 부업을 제안해 줘"],
-];
 
 type Props = {
   state: AppState | null;
@@ -64,9 +58,7 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
     setMessages([]); setLiveParts([]); setRunning(false); setError(""); setQueue([]);
     if (!sessionId) return;
     void load(sessionId).catch(() => setSessionId(null));
-    const es = new EventSource(`/api/sessions/${sessionId}/events`);
-    es.onmessage = (m) => {
-      const e = JSON.parse(m.data);
+    return openEvents(sessionId, (e) => {
       if (e.type === "snapshot") { setRunning(e.running); setLiveParts(e.parts); liveRef.current = e.parts; setQueue(e.queue ?? []); setStartedAt(e.startedAt ?? null); }
       else if (e.type === "parts") { setRunning(true); setLiveParts(e.parts); liveRef.current = e.parts; setStartedAt(e.startedAt ?? null); }
       else if (e.type === "queue") { setQueue(e.queue); void load(sessionId); }
@@ -79,8 +71,7 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
         setRunning(false); setLiveParts([]);
         void load(sessionId); onDataChanged(); refreshState();
       }
-    };
-    return () => es.close();
+    });
   }, [sessionId, load, onDataChanged, refreshState, setSessionId]);
 
   useEffect(() => {
@@ -145,7 +136,7 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
         {empty && (
           <div className="welcome">
             <h2>무엇이든 물어보세요.</h2>
-            <p>{state?.mode === "demo" ? "지금은 데모 모드입니다. 가짜 데이터로 분석과 목표를 볼 수 있어요." : collectLine(state)}</p>
+            <p>{__STATIC_DEMO__ ? DEMO_NOTICE : state?.mode === "demo" ? "지금은 데모 모드입니다. 가짜 데이터로 분석과 목표를 볼 수 있어요." : collectLine(state)}</p>
             <div className="suggest">
               {SUGGESTIONS.map(([kind, text]) => (
                 <button key={text} onClick={() => void send(text)}><small>{kind}</small>{text}</button>

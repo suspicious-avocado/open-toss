@@ -7,7 +7,20 @@ export class ApiError extends Error {
   }
 }
 
+// 정적 데모(설치 없이 보는 화면)에는 서버가 없다. 그때는 브라우저 안의 가짜 서버가 대신 답한다.
+// __STATIC_DEMO__는 빌드할 때 정해지고, 평소 빌드에서는 아래 데모용 갈래가 통째로 빠진다.
+const demoBackend = () => import("./static-demo/browser.ts");
+async function demoRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const { request } = await demoBackend();
+  try {
+    return (await request(method, path, body)) as T;
+  } catch (e) {
+    throw new ApiError((e as { status?: number }).status ?? 400, (e as Error).message);
+  }
+}
+
 export async function api<T = any>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  if (__STATIC_DEMO__) return demoRequest<T>(init?.method ?? (init?.body ? "POST" : "GET"), path, init?.body);
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {
@@ -26,6 +39,7 @@ export async function api<T = any>(path: string, init?: { method?: string; body?
 export type UploadInfo = { id: string; name: string; kind: "image" | "pdf" | "text"; mime: string; size: number };
 /** 파일을 이 컴퓨터의 open-toss에 올린다. 돌려받은 번호를 메시지에 붙여 보낸다. */
 export async function uploadFile(file: File): Promise<UploadInfo> {
+  if (__STATIC_DEMO__) return demoRequest<UploadInfo>("POST", "/uploads");
   let res: Response;
   try {
     res = await fetch("/api/uploads", { method: "POST", headers: { "content-type": file.type || "application/octet-stream", "x-file-name": encodeURIComponent(file.name) }, body: file });
@@ -47,6 +61,24 @@ export type Part =
   | { type: "cut" }
   | { type: "error"; text: string };
 export type QueueItem = { id: string; text: string; files: number };
+/** 대화마다 서버가 흘려보내는 실시간 이벤트. */
+export type StreamEvent =
+  | { type: "snapshot"; running: boolean; parts: Part[]; queue?: QueueItem[]; startedAt?: number | null }
+  | { type: "parts"; parts: Part[]; startedAt?: number | null }
+  | { type: "queue"; queue: QueueItem[] }
+  | { type: "data_changed" }
+  | { type: "done" };
+/** 대화의 실시간 이벤트를 받기 시작한다. 돌려준 함수로 끊는다. */
+export function openEvents(sessionId: string, onEvent: (e: StreamEvent) => void): () => void {
+  if (__STATIC_DEMO__) {
+    let closed = false, off = () => {};
+    void demoBackend().then(({ subscribe }) => { if (!closed) off = subscribe(sessionId, onEvent); });
+    return () => { closed = true; off(); };
+  }
+  const es = new EventSource(`/api/sessions/${sessionId}/events`);
+  es.onmessage = (m) => onEvent(JSON.parse(m.data));
+  return () => es.close();
+}
 export type Run = {
   id: string; kind: "chat" | "job"; job: string | null; trigger: string; engine: Engine | null;
   status: "pending" | "running" | "completed" | "failed" | "interrupted" | "stopped" | "skipped";

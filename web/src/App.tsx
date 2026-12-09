@@ -8,6 +8,7 @@ import { Boards } from "./Boards.tsx";
 import { Alerts } from "./Alerts.tsx";
 import { AlertsContext } from "./Bell.tsx";
 import { Settings } from "./Settings.tsx";
+import { DEMO_INSTALL_LABEL, DEMO_REPO_URL } from "./static-demo/labels.ts";
 import { paintChrome } from "./theme.ts";
 import { Icon } from "./ui.tsx";
 
@@ -128,6 +129,12 @@ export function App() {
   return (
     <AlertsContext.Provider value={{ unread: badge, open: openAlerts }}>
     <div className={`app${plain ? " plain" : ""}`}>
+      {/* 정적 데모: 어느 화면에서든 설치 안내로 갈 수 있는 작은 줄을 맨 위에 둔다. */}
+      {__STATIC_DEMO__ && (
+        <a className="demo-link" href={DEMO_REPO_URL} target="_blank" rel="noopener noreferrer">
+          <span className="tag blue">데모</span>{DEMO_INSTALL_LABEL}<Icon.chevron />
+        </a>
+      )}
       {fatal && <div className="err" style={{ margin: 12 }}>{fatal}</div>}
       <div className="view plain" hidden={!showChat} style={!showChat ? { display: "none" } : undefined}>
         <Chat state={state} sessionId={sessionId} setSessionId={setSessionId} draft={draft} setDraft={setDraft} outbox={outbox}
@@ -137,7 +144,8 @@ export function App() {
       {!alertsOpen && tab === "home" && <Data version={version} ask={ask} onChanged={onDataChanged} mode={state?.mode ?? "live"} />}
       {!alertsOpen && tab === "boards" && <Boards version={version} openId={boardId} setOpenId={setBoardId} ask={ask} />}
       {!alertsOpen && tab === "settings" && <Settings state={state} session={session} refreshState={refreshState} onThemeChanged={() => setThemeTick((n) => n + 1)} onLeft={() => void loadSession()} />}
-      <InstallSheet />
+      {/* 정적 데모는 홈 화면에 추가하라고 권하지 않는다. */}
+      {!__STATIC_DEMO__ && <InstallSheet />}
       <nav className="nav" aria-label="주 메뉴">
         {TABS.map(([id, name, I]) => (
           <button key={id} aria-current={tab === id && !alertsOpen ? "page" : undefined} onClick={() => { setAlertsOpen(false); setTab(id); }}>

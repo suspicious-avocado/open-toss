@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, uploadFile, type AppState, type Engine, type UploadInfo } from "./api.ts";
+import { DEMO_UNAVAILABLE } from "./static-demo/labels.ts";
 import { Icon, Sheet } from "./ui.tsx";
 
 // 고를 수 있는 모델. 빈 값은 "그 AI의 기본 모델"이다. 목록에 없는 모델은 직접 적을 수 있다.
@@ -126,7 +127,11 @@ export function Composer({ draft, setDraft, running, state, refreshState, onSend
         </div>
       )}
       {notice && open && <p className="composer-note">{notice}</p>}
-      <button className="tool plus" aria-label="파일 첨부" onClick={() => picker.current?.click()}><Icon.plus /></button>
+      <button className="tool plus" aria-label="파일 첨부" onClick={() => {
+        // 정적 데모에는 파일을 받을 서버가 없다. 고르게 하지 않고 바로 알려 준다.
+        if (__STATIC_DEMO__) { setNotice(DEMO_UNAVAILABLE); area.current?.focus(); return; }
+        picker.current?.click();
+      }}><Icon.plus /></button>
       <textarea
         ref={area} rows={1} value={draft} placeholder={listening ? "듣고 있어요…" : "무엇이든 물어보세요"} aria-label="메시지"
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}

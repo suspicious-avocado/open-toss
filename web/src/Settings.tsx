@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type AppState, type Autostart, type Device, type Endpoint, type PhoneStatus, type Run, type Session } from "./api.ts";
 import { BellButton } from "./Bell.tsx";
 import { canPromptInstall, installOffered, installOrGuide, isStandalone, watchInstall } from "./install.ts";
+import { DEMO_UNAVAILABLE } from "./static-demo/labels.ts";
 import { getTheme, setTheme, type Theme } from "./theme.ts";
 import { Avatar, Icon, QrCode, Sheet, Skeleton, Switch } from "./ui.tsx";
 
@@ -130,6 +131,12 @@ export function Settings({ state, session, refreshState, onThemeChanged, onLeft 
           <Activity />
         </div>
 
+        {__STATIC_DEMO__ && (
+          <div className="card">
+            <div className="card-title" style={{ paddingTop: 0 }}>다른 AI에서 쓰기 (MCP)</div>
+            <p className="note">ChatGPT, Claude 앱 등 MCP를 지원하는 AI에 주소 하나를 커넥터로 추가하면 같은 도구를 쓸 수 있습니다. {DEMO_UNAVAILABLE}</p>
+          </div>
+        )}
         {state.externalMcp && (
           <div className="card">
             <div className="card-title" style={{ paddingTop: 0 }}>다른 AI에서 쓰기 (MCP)</div>
@@ -241,7 +248,7 @@ function PhoneCard() {
   useEffect(() => { void load(); }, [load]);
   const act = async (path: string, init: { method?: string; body?: unknown }) => {
     setError("");
-    try { setPhone(await api<PhoneStatus>(path, init)); } catch (e) { setError((e as Error).message); }
+    try { setPhone(await api<PhoneStatus>(path, init)); return true; } catch (e) { setError((e as Error).message); return false; }
   };
   if (!phone) return <div className="card"><div className="card-title" style={{ padding: 0 }}>폰에서 쓰기</div>{error && <div className="err" style={{ marginTop: 12 }}>{error}</div>}</div>;
 
@@ -255,7 +262,8 @@ function PhoneCard() {
       <div className="row" style={{ paddingTop: 2 }}>
         <Avatar name="폰" icon={<Icon.phone />} tone={phone.access && phone.endpoints.length ? "green" : "blue"} />
         <div className="main"><div className="title">아이폰 · 안드로이드</div><div className="sub" style={{ whiteSpace: "normal" }}>{status}</div></div>
-        <button className="btn small weak" onClick={async () => { await act("/phone/offer", { body: {} }); setOpen(true); }}>폰 연결하기</button>
+        {/* 정적 데모에는 연결할 컴퓨터가 없다. 코드 화면을 열지 않고 안내만 보여 준다. */}
+        <button className="btn small weak" onClick={async () => { const made = await act("/phone/offer", { body: {} }); if (made || !__STATIC_DEMO__) setOpen(true); }}>폰 연결하기</button>
       </div>
       {!phone.tailscale && !phone.hostPinned && (
         <p className="note" style={{ marginTop: 4 }}>이 컴퓨터와 폰에 Tailscale을 설치하고 같은 계정으로 로그인해 주세요. 폰은 Tailscale을 거쳐서만 이 컴퓨터에 닿습니다.</p>

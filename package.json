@@ -11,6 +11,8 @@
     "start": "node --disable-warning=ExperimentalWarning src/server/main.ts",
     "demo": "node --disable-warning=ExperimentalWarning scripts/demo.ts",
     "build": "vite build",
+    "demo:fixtures": "node --disable-warning=ExperimentalWarning scripts/make-static-demo.ts",
+    "build:demo": "npm run demo:fixtures && VITE_STATIC_DEMO=1 vite build",
     "dev:web": "vite",
     "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.ts",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p web",
