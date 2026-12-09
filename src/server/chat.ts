@@ -10,7 +10,7 @@ import {
   cooldownUntil, createRun, finishRun, handoffPreamble, reconcileRuns, RESUME_PROMPT, saveProgress, startRun,
   type RunTrigger, type RunUsage, type TranscriptLine,
 } from "../agent/runs.ts";
-import { toolStep, webResearch, type UiEvent } from "../agent/tools.ts";
+import { realEstate, toolStep, webResearch, type UiEvent } from "../agent/tools.ts";
 import { asksIn, closeOpenAsks, markAnswered, prepareAnswer, type AskAnswer, type AskPart, type AskStatus } from "../core/ask.ts";
 import { settings } from "./settings.ts";
 import { inlineText, resolveUploads, uploadPath, type Upload } from "./uploads.ts";
@@ -294,6 +294,8 @@ function startTurn(input: SendInput, trigger: RunTrigger) {
   const timer = setTimeout(() => { state.timedOut = true; state.abort.abort(); }, TURN_LIMIT_MS);
   // 웹 조사는 답하는 동안에만 쓸 수 있다. 횟수 제한은 답변마다 새로 세고, 답이 끝나면 브라우저를 닫는다.
   webResearch.beginRun(session.id);
+  // 실거래가 조회도 답하는 동안에만 쓸 수 있고, 내려받기 횟수를 답변마다 새로 센다.
+  realEstate.beginRun(session.id);
 
   void (async () => {
     let usage: RunUsage = {};
@@ -370,6 +372,7 @@ function startTurn(input: SendInput, trigger: RunTrigger) {
     } finally {
       clearTimeout(timer);
       void webResearch.endRun(session.id).catch(() => {});
+      realEstate.endRun(session.id);
       const aborted = state.abort.signal.aborted;
       // 끝난 시점에 아직 '실행 중'으로 남은 도구는 결과를 받지 못한 것이다.
       for (const p of state.parts) if (p.type === "tool" && p.status === "start") p.status = aborted ? "error" : "done";

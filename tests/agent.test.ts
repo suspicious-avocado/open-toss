@@ -215,10 +215,11 @@ const audienceOf = (mcpUrl: string): McpAudience => {
   const [kind, id] = mcpUrl.split("/").slice(-2);
   return kind === "s" ? { kind: "chat", sessionId: id } : { kind: "job", allow: jobs.runScope(id) ?? [] };
 };
-const WEB_TOOLS = ["web_search", "web_read"];
+// 밖으로 요청을 보내는 도구: 웹 조사와 실거래가 조회.
+const WEB_TOOLS = ["web_search", "web_read", "real_estate_regions", "real_estate_trades"];
 const hasWeb = (names: string[]) => WEB_TOOLS.some((t) => names.includes(t));
 
-test("도구 범위: 웹 조사는 채팅에만 보이고, 설정이나 환경 변수로 끄면 채팅에서도 사라진다. 백그라운드 작업과 외부 AI에는 열리지 않는다", async () => {
+test("도구 범위: 웹 조사와 실거래가 조회는 채팅에만 보이고, 설정이나 환경 변수로 끄면 채팅에서도 사라진다. 백그라운드 작업과 외부 AI에는 열리지 않는다", async () => {
   const seen: Record<string, string[]> = {};
   const peek = (key: string) => async function* (input: RunInput): AsyncGenerator<EngineEvent> {
     seen[key] = await listed(audienceOf(input.mcpUrl));
@@ -235,12 +236,13 @@ test("도구 범위: 웹 조사는 채팅에만 보이고, 설정이나 환경 �
   assert.equal(settings().webResearch, true);
   await ask("on");
   assert.ok(WEB_TOOLS.every((t) => seen.on.includes(t)));
-  assert.ok(["borrowing_snapshot", "simulate_borrowing", "set_profile", "save_asset"].every((t) => seen.on.includes(t)));
-  // 설정에서 끄면 목록에서 사라진다. 대출 경로 계산은 남는다.
+  assert.ok(["borrowing_snapshot", "simulate_borrowing", "simulate_home_financing", "set_profile", "save_asset"].every((t) => seen.on.includes(t)));
+  // 설정에서 끄면 목록에서 사라진다. 대출 경로 계산과 집 자금 계획 계산은 남는다 (밖으로 나가지 않는 계산이다).
   updateSettings({ webResearch: false });
   await ask("off");
   assert.equal(hasWeb(seen.off), false);
-  assert.ok(seen.off.includes("simulate_borrowing"));
+  assert.ok(seen.off.includes("simulate_borrowing") && seen.off.includes("simulate_home_financing"));
+  assert.deepEqual(seen.on.filter((t) => !seen.off.includes(t)).sort(), [...WEB_TOOLS].sort()); // 꺼서 사라지는 것은 이 넷뿐
   // 환경 변수 OPEN_TOSS_WEB=off는 설정이 켜져 있어도 끈다.
   updateSettings({ webResearch: true });
   process.env.OPEN_TOSS_WEB = "off";
@@ -251,7 +253,8 @@ test("도구 범위: 웹 조사는 채팅에만 보이고, 설정이나 환경 �
 
   // 백그라운드 작업: 허용 목록에 이름을 적어 넣어도 웹 조사 도구는 열리지 않는다.
   assert.equal(hasWeb(jobs.READ_TOOLS), false);
-  assert.ok(jobs.READ_TOOLS.includes("simulate_borrowing") && jobs.READ_TOOLS.includes("borrowing_snapshot") && !jobs.READ_TOOLS.includes("set_profile"));
+  assert.ok(jobs.READ_TOOLS.includes("simulate_borrowing") && jobs.READ_TOOLS.includes("borrowing_snapshot") && jobs.READ_TOOLS.includes("simulate_home_financing") && !jobs.READ_TOOLS.includes("set_profile"));
+  assert.deepEqual(tools.TOOLS.filter((t) => t.web).map((t) => t.name).sort(), [...WEB_TOOLS].sort());
   script("claude", peek("job"));
   script("codex", peek("job"));
   let finished = false;
@@ -263,7 +266,7 @@ test("도구 범위: 웹 조사는 채팅에만 보이고, 설정이나 환경 �
   // 외부 AI: 읽기 전용이든 기록까지 열었든 웹 조사 도구는 없다.
   const readonly = await listed({ kind: "external" });
   assert.equal(hasWeb(readonly), false);
-  assert.ok(readonly.includes("simulate_borrowing") && readonly.includes("borrowing_snapshot") && !readonly.includes("save_loans") && !readonly.includes("set_profile"));
+  assert.ok(readonly.includes("simulate_borrowing") && readonly.includes("borrowing_snapshot") && readonly.includes("simulate_home_financing") && !readonly.includes("save_loans") && !readonly.includes("set_profile"));
   updateSettings({ externalMcpWrite: true });
   try {
     const full = await listed({ kind: "external" });
@@ -589,4 +592,139 @@ test("지침: 사용자에게 물을 때는 질문 카드를 쓰게 하고, 글�
   // 다른 절은 이 규칙을 가리킨다. 따로 "물어본다"고만 적어 둔 문장은 남기지 않는다.
   assert.doesNotMatch(prompt, /없으면 물어본 뒤|없으면 질문\)|않았으면 물어봅니다/);
   assert.ok(prompt.split('"사용자에게 물을 때"대로').length >= 5);
+});
+
+// ── 집을 살 때 ────────────────────────────────────────────────────────────
+/** 국토교통부 실거래가 공개시스템을 흉내 내는 가짜. 달마다 대화동 두 건과 해제된 계약 한 건을 돌려준다. 단지 이름과 가격은 지어낸 것이다. */
+function fakeMolit() {
+  const site = { paths: [] as string[], bodies: [] as string[], used: 0 };
+  const reply = (body: string, cookies: string[] = []) => ({
+    status: 200, headers: { get: () => null, getSetCookie: () => cookies },
+    arrayBuffer: async () => { const b = Buffer.from(body, "utf8"); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer; },
+  });
+  const header = ["NO", "시군구", "번지", "본번", "부번", "단지명", "전용면적(㎡)", "계약년월", "계약일", "거래금액(만원)", "동", "층", "매수자", "매도자", "건축년도", "도로명", "해제사유발생일", "거래유형", "중개사소재지", "등기일자"];
+  const row = (n: number, month: string, day: string, price: string, cancelled = "-") => [String(n), "경기도 고양시 일산서구 대화동", "1", "0001", "0000", "가나마을(1단지)", "84.2865", month, day, price, "-", "7", "개인", "개인", "2003", "대화로 1", cancelled, "중개거래", "-", "-"];
+  const line = (cells: string[]) => cells.map((c) => `"${c}"`).join(",");
+  const fetch = async (url: string, init: { method: string; body?: string }) => {
+    const path = new URL(url).pathname, form = Object.fromEntries(new URLSearchParams(init.body ?? ""));
+    site.paths.push(path);
+    site.bodies.push(init.body ?? "");
+    if (init.method === "GET") return reply("<html></html>", ["JSESSIONID=fake; path=/"]);
+    if (path === "/data/sido.do") return reply(JSON.stringify([{ signguCode: "41000", ctprvnNm: "경기도" }]));
+    if (path === "/data/sgg.do") return reply(JSON.stringify([{ signguCode: "41287", signguNm: "고양시 일산서구" }, { signguCode: "41285", signguNm: "고양시 일산동구" }]));
+    if (path === "/cmm/ptEmdList.do") return reply(JSON.stringify({ emdList: [{ emdCode: "10400", ladNm: "대화동" }] }));
+    if (path === "/pt/xls/ptXlsDownCheck.do") return reply(JSON.stringify({ cnt: site.used }));
+    if (path === "/pt/xls/ptXlsDownDataCheck.do") return reply(JSON.stringify({ cnt: 3 }));
+    const month = form.srhFromDt.slice(0, 7).replace("-", "");
+    site.used++;
+    return reply(['"□ 본 자료는 계약일 기준입니다."', line(header), line(row(1, month, "05", "39,000")), line(row(2, month, "03", "41,000")), line(row(3, month, "02", "90,000", `${month}04`))].join("\r\n"));
+  };
+  return { site, fetch };
+}
+
+test("채팅에서 실거래가: 진행 표시에 지역이 붙고, 결과는 참고 자료 표시와 함께 오며, 답하는 동안에만·설정이 켜져 있을 때만 쓸 수 있다", async () => {
+  const { site, fetch } = fakeMolit();
+  tools.configureRealEstate({ fetch, sleep: async () => {} });
+  const out: Record<string, { isError?: boolean; content: { text: string }[] }> = {};
+  let audience: McpAudience = { kind: "external" }, sid = "";
+  const play = async function* (input: RunInput): AsyncGenerator<EngineEvent> {
+    audience = audienceOf(input.mcpUrl);
+    const call = (name: string, args: unknown) => rpc(audience, sid, "tools/call", { name, arguments: args });
+    yield { type: "tool", id: "r1", name: "real_estate_regions", status: "start", input: { query: "고양시 일산서구 대화동" } };
+    out.regions = await call("real_estate_regions", { query: "고양시 일산서구 대화동" });
+    yield { type: "tool", id: "r2", name: "real_estate_trades", status: "start", input: { sigungu: "고양시 일산서구", dong: "대화동", months: 2 } };
+    out.trades = await call("real_estate_trades", { sigungu: "고양시 일산서구", dong: "대화동", months: 2 });
+    yield { type: "tool", id: "r3", name: "simulate_home_financing", status: "start", input: {} };
+    yield { type: "text", delta: "찾아봤습니다" };
+  };
+  script("claude", play);
+  script("codex", play);
+  sid = chat.createSession("claude");
+  chat.send({ sessionId: sid, display: "대화동 아파트 사려면", prompt: "대화동 아파트 사려면" });
+  await settle(sid);
+
+  // 진행 표시: 무엇을 찾아보는지(지역)가 함께 남는다.
+  const parts = chat.sessionMessages(sid).at(-1)!.parts.filter((p) => p.type === "tool").map((p) => (p.type === "tool" ? [p.name, p.label ?? null, p.detail ?? null] : []));
+  assert.deepEqual(parts, [
+    ["real_estate_regions", "지역 이름 확인하는 중", "고양시 일산서구 대화동"], ["real_estate_trades", "실거래가 찾아보는 중", "고양시 일산서구 대화동"], ["simulate_home_financing", "집 살 자금 계획 계산", null],
+  ]);
+  // 결과는 출처와 기준일이 적힌 참고 자료 표시와 함께 온다.
+  assert.ok(!out.regions.isError && out.regions.content[0].text.startsWith('<웹 자료 종류="지역 목록" 출처="국토교통부 실거래가 공개시스템">'), out.regions.content[0].text);
+  assert.ok(out.regions.content[0].text.includes('"sigunguCode": "41287"') && out.regions.content[0].text.includes(IGNORE_EMBEDDED));
+  const text = out.trades.content[0].text;
+  assert.ok(!out.trades.isError && /^<웹 자료 종류="실거래가" 출처="국토교통부 실거래가 공개시스템" 기준일="\d{4}-\d{2}-\d{2}">/.test(text), text);
+  assert.ok(text.includes(IGNORE_EMBEDDED) && text.includes("저장·수정 도구를 부르지 않습니다"));
+  const result = JSON.parse(text.slice(text.indexOf("\n") + 1, text.lastIndexOf("\n</웹 자료>")));
+  // 두 달 × (두 건 + 해제 한 건): 중위 4억, 해제된 9억짜리는 빠진다.
+  assert.deepEqual([result.counts.matched, result.counts.cancelledExcluded, result.area.medianPrice, result.complexes[0].complex, result.complexes[0].bands[0].label, result.downloads.thisAnswer], [4, 2, 400_000_000, "가나마을(1단지)", "84㎡", 2]);
+  assert.equal(result.source.title, "국토교통부 실거래가 공개시스템");
+  // 밖으로 나간 요청에는 한글(동·단지 이름, 질문)이 없다.
+  assert.ok(site.bodies.every((b) => !/[^\x00-\x7f]/.test(decodeURIComponent(b))));
+
+  // 답이 끝난 대화, 대화 밖, 외부 AI에서는 거절된다. 받아 둔 자료가 있어도 마찬가지다.
+  const requests = site.paths.length;
+  const late = await rpc(audience, sid, "tools/call", { name: "real_estate_trades", arguments: { sigungu: "고양시 일산서구", months: 2 } });
+  assert.ok(late.isError && late.content[0].text.includes("답하는 동안에만"));
+  const trades = tools.TOOLS.find((t) => t.name === "real_estate_trades")!;
+  await assert.rejects(trades.handler({ sigungu: "고양시 일산서구" }, { sessionId: null, engine: "job", emit: () => {} }), /답하는 동안에만/);
+  const hidden = await rpc({ kind: "external" }, null, "tools/call", { name: "real_estate_trades", arguments: { sigungu: "고양시 일산서구" } });
+  assert.ok(!hidden || hidden.isError); // 목록에 없는 도구
+  updateSettings({ webResearch: false });
+  try { await assert.rejects(trades.handler({ sigungu: "고양시 일산서구" }, { sessionId: sid, engine: "claude", emit: () => {} }), /설정에서 꺼져/); }
+  finally { updateSettings({ webResearch: true }); }
+  assert.equal(site.paths.length, requests);
+
+  // 다음 답변: 내려받기 횟수를 새로 세고, 받아 둔 달은 다시 받지 않는다.
+  let next: { content: { text: string }[] } = { content: [] };
+  const again = async function* (input: RunInput): AsyncGenerator<EngineEvent> {
+    next = await rpc(audienceOf(input.mcpUrl), sid, "tools/call", { name: "real_estate_trades", arguments: { sigungu: "고양시 일산서구", months: 3 } });
+    yield { type: "text", delta: "다시 봤습니다" };
+  };
+  script("claude", again);
+  script("codex", again);
+  chat.send({ sessionId: sid, display: "석 달로 다시", prompt: "석 달로 다시" });
+  await settle(sid);
+  const second = JSON.parse(next.content[0].text.slice(next.content[0].text.indexOf("\n") + 1, next.content[0].text.lastIndexOf("\n</웹 자료>")));
+  assert.deepEqual([second.downloads.thisAnswer, second.period.months.map((m: { cached: boolean }) => m.cached)], [1, [true, true, false]]);
+  assert.equal(site.paths.filter((p) => p === "/pt/xls/ptXlsCSVDown.do").length, 3);
+});
+
+test("집을 살 때: 자금 계획 계산은 원장의 돈과 대출을 읽어 계산하고, 원장을 바꾸지 않으며, 읽기 전용 외부 접속에서도 부를 수 있다", async () => {
+  // 앞의 시험이 넣어 둔 것: 정기예금 1,000만, 신용대출 1,800만(월 34만 6천), 연소득 6,200만. 여기에 통장 2,000만과 전세 보증금 1억 5천, 전세대출 5,000만을 더한다.
+  run("INSERT INTO account (id, institution, kind, name, balance, updated_at) VALUES ('acc_bank', '시험은행', 'bank', '입출금', 20000000, ?)", now());
+  run("INSERT INTO asset (id, kind, name, value, tenure, memo, created_at, updated_at) VALUES ('asset_lease', 'real_estate', '전세 보증금', 150000000, 'jeonse', NULL, ?, ?)", now(), now());
+  run("INSERT INTO loan (id, institution, name, balance, rate, monthly_payment, updated_at) VALUES ('loan_lease', '시험은행', '전세자금대출', 50000000, 0.04, 166000, ?)", now());
+  const snapshot = () => JSON.stringify([all("SELECT * FROM loan"), all("SELECT * FROM profile_fact"), all("SELECT * FROM account"), all("SELECT * FROM asset")]);
+  const before = snapshot();
+  const source = { title: "시험용 공시", url: "https://example.com/mortgage", asOf: "2026-12-01" };
+  const args = {
+    price: 400_000_000, priceBasis: "가나마을(1단지) 전용 84㎡ 최근 2개월 실거래 중위값", exclusiveArea: 84.29, termMonths: 360, monthlySaving: 1_500_000,
+    mortgageCandidates: [{ name: "은행 주택담보대출", kind: "mortgage_backed", lenderTier: "bank", rateMin: 0.04, rateMax: 0.05, repayment: "amortizing", source }],
+  };
+  for (const audience of [{ kind: "external" }, { kind: "chat", sessionId: "chat_none" }] as McpAudience[]) {
+    const res = await rpc(audience, null, "tools/call", { name: "simulate_home_financing", arguments: args });
+    assert.ok(!res.isError, res.content?.[0]?.text);
+    const plan = JSON.parse(res.content[0].text);
+    // 비용: 취득세 400만 + 지방교육세 40만 + 중개보수 160만 = 600만원. 필요한 돈 4억 600만원.
+    assert.deepEqual([plan.costs.total, plan.totalNeeded, plan.priceBasis], [6_000_000, 406_000_000, args.priceBasis]);
+    // 내 돈: 통장 2,000만 + 예금 1,000만 + 보증금 1억 5천 − 전세대출 5,000만 = 1억 3천. 전세대출은 갚는 것으로 보고 DSR에서도 뺀다.
+    assert.deepEqual([plan.ownFunds.counted, plan.inputs.loansAssumedRepaid, plan.debtService.loans.map((l: { name: string }) => l.name), plan.inputs.annualIncome], [130_000_000, ["전세자금대출"], ["신용대출"], 62_000_000]);
+    assert.ok(plan.ownFunds.items.some((i: { label: string; counted: boolean }) => i.label === "전세 보증금" && i.counted) && plan.ownFunds.items.some((i: { label: string; amount: number }) => i.label === "전세자금대출 상환" && i.amount === -50_000_000));
+    // 규제지역을 모르므로 두 경우: LTV 40% 1억 6천(모자람 1억 1,600만, 월 150만원씩 78달), LTV 70% 2억 8천(필요한 2억 7,600만만 빌리고 모자람 없음).
+    assert.deepEqual(plan.scenarios.map((s: any) => [s.regulatedArea, s.ltvLimit, s.headline.maxLoan, s.headline.bindingConstraint, s.headline.loanAmount, s.headline.shortfall, s.headline.monthsToCloseShortfall]), [
+      [true, 160_000_000, 160_000_000, "ltv", 160_000_000, 116_000_000, 78], [false, 280_000_000, 280_000_000, "ltv", 276_000_000, 0, 0],
+    ]);
+    assert.equal(plan.inputs.monthlySurplusBasis, "입력값");
+    assert.ok(plan.missing.some((m: string) => m.includes("규제지역")) && plan.costs.toVerify.some((v: string) => v.includes("법무사")));
+    assert.ok(plan.rules.some((r: { key: string; source: { url: string } }) => r.key === "acquisitionTax" && r.source.url.startsWith("https://www.law.go.kr/")));
+    assert.ok(plan.disclaimers.some((d: string) => d.includes("호가나 감정가가 아닙니다")) && plan.disclaimers.some((d: string) => d.includes("금융 자문이 아닙니다")) && plan.disclaimers.some((d: string) => d.includes("정책대출의 자격")));
+  }
+  assert.equal(snapshot(), before);
+  // 기간이 없는 후보는 대출 기간이 있어야 계산한다.
+  const noTerm = await rpc({ kind: "external" }, null, "tools/call", { name: "simulate_home_financing", arguments: { ...args, termMonths: undefined } });
+  assert.ok(noTerm.isError && noTerm.content[0].text.includes("기간을 알 수 없는 후보"));
+  // 대출 후보 없이 집값만 줘도 LTV까지는 계산하고, 후보가 필요하다고 알린다.
+  const bare = JSON.parse((await rpc({ kind: "external" }, null, "tools/call", { name: "simulate_home_financing", arguments: { price: 400_000_000, priceBasis: "사용자가 알려 준 값" } })).content[0].text);
+  assert.deepEqual(bare.scenarios.map((s: any) => [s.headline.maxLoan, s.headline.monthlyPayment]), [[160_000_000, null], [280_000_000, null]]);
+  assert.ok(bare.missing.some((m: string) => m.includes("주택담보대출 후보")) && bare.missing.some((m: string) => m.includes("월 여유 자금")));
 });
