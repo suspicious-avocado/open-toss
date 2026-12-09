@@ -1,6 +1,8 @@
 node_modules
 data
 web/dist
+web/dist-demo
+web/src/static-demo/fixtures.json
 .DS_Store
 *.log
 promo/fonts
