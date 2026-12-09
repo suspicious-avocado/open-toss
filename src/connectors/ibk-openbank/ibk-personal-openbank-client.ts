@@ -493,6 +493,7 @@ export class IbkPersonalOpenbankClient {
    * 한 기간을 조회한다. 결과가 한도를 채우면 기간을 반으로 나눠 다시 조회한다(같은 로그인 안에서).
    * 조회 화면은 열릴 때 기본 1주일 조회를 스스로 보내는데, 그 응답이 늦게 오면 결과 표를 덮어쓴다.
    * 결과에 요청 기간 밖의 날짜가 섞이면 덮어쓰인 것으로 보고 한 번 다시 조회한다.
+   * (요청 기간에 거래가 없어 앞 조회의 행이 남는 경우는 queryTransactionRows가 표를 먼저 비워 막는다.)
    */
   private async queryWindow(
     source: IbkPersonalOpenbankAccountSource,
@@ -591,17 +592,32 @@ export class IbkPersonalOpenbankClient {
       }
       const responseText = await response.text();
       const documentFragment = new DOMParser().parseFromString(responseText, "text/html");
-      const gridIds = [...responseText.matchAll(/RgUtil\.(?:getGridRowCount|getGridView|clearGrid)\(\s*["']([A-Za-z_][A-Za-z0-9_]*)["']/g)]
-        .map((match) => match[1]);
+      const gridIdPattern = /RgUtil\.(?:getGridRowCount|getGridView|clearGrid)\(\s*["']([A-Za-z_][A-Za-z0-9_]*)["']/g;
+      const gridIds = [...responseText.matchAll(gridIdPattern)].map((match) => match[1]);
+      const gridRuntime = window as typeof window & {
+        RgUtil?: { getGridView?: (name: string) => unknown; clearGrid?: (name: string) => unknown };
+      };
+      // 새 조회는 결과 표를 비우고 시작한다. 요청한 기간에 거래가 없으면 응답이 표를 채우지 않아서,
+      // 화면이 열릴 때 스스로 한 기본 1주일 조회(또는 앞 조회)의 행이 그대로 남아 이번 결과로 읽힌다.
+      const pageGridIds = [...document.documentElement.innerHTML.matchAll(gridIdPattern)].map((match) => match[1]);
+      const knownGridIds = [...new Set([...gridIds, ...pageGridIds])];
+      for (const id of knownGridIds) {
+        const view = gridRuntime.RgUtil?.getGridView?.(id) as null | {
+          getItemCount?: () => number;
+          getDataSource?: () => { clearRows?: () => void } | null;
+        };
+        if (!view) continue;
+        try { gridRuntime.RgUtil?.clearGrid?.(id); } catch { /* 아래에서 직접 비운다 */ }
+        if (Number(view.getItemCount?.() ?? 0) > 0) {
+          try { view.getDataSource?.()?.clearRows?.(); } catch { /* 못 비웠으면 기간 검사가 걸러 낸다 */ }
+        }
+      }
       for (const script of documentFragment.querySelectorAll("script")) {
         const code = String(script.textContent ?? "").trim();
         if (code) (0, eval)(code);
       }
       await new Promise((resolve) => setTimeout(resolve, 500));
-      const gridId = gridIds[0] ?? null;
-      const gridRuntime = window as typeof window & {
-        RgUtil?: { getGridView?: (name: string) => unknown };
-      };
+      const gridId = gridIds[0] ?? knownGridIds[0] ?? null;
       const gridView = gridId ? gridRuntime.RgUtil?.getGridView?.(gridId) as Record<string, unknown> | null : null;
       const gridApi = gridView as null | {
         getItemCount?: () => number;
