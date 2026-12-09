@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, won, wonShort } from "./api.ts";
 import type { Overview } from "./Data.tsx";
+import { InstitutionMark } from "./marks.tsx";
 import { Avatar, CountUp, Icon, Sheet } from "./ui.tsx";
 
 export type AssetKind = "real_estate" | "car" | "other";
@@ -91,7 +92,7 @@ export function Assets({ o, start, onBack, onChanged }: { o: Overview; start: Se
           {!bank.length && <p className="note" style={{ padding: "6px 0 12px" }}>아직 가져온 계좌가 없어요. 수집이 끝나면 여기에 나옵니다.</p>}
           {bank.map((a) => (
             <div className="row money" key={a.id}>
-              <Avatar name={a.institution} />
+              <InstitutionMark name={a.institution} />
               <div className="main"><div className="title">{won(a.balance)}</div><div className="sub">{a.name} · {ACCOUNT_KIND[a.kind] ?? a.kind}{a.number_tail ? ` · ${a.number_tail}` : ""}</div></div>
             </div>
           ))}
@@ -102,7 +103,7 @@ export function Assets({ o, start, onBack, onChanged }: { o: Overview; start: Se
           {!o.loans.length && <p className="note" style={{ padding: "6px 0 12px" }}>저장된 대출이 없어요. 채팅에서 "신용대출 300만원, 연 5.7%"처럼 말하면 적어 둡니다.</p>}
           {o.loans.map((l) => (
             <div className="row money" key={l.id}>
-              <Avatar name={l.name} icon={<Icon.card />} tone="red" />
+              {l.institution ? <InstitutionMark name={l.institution} /> : <Avatar name={l.name} icon={<Icon.card />} tone="red" />}
               <div className="main"><div className="title">{won(l.balance)}{l.rate != null && <span className="rate"> · {(l.rate * 100).toFixed(2)}%</span>}</div><div className="sub">{l.name}</div></div>
             </div>
           ))}
@@ -113,7 +114,7 @@ export function Assets({ o, start, onBack, onChanged }: { o: Overview; start: Se
           {!brokerage.length && !o.holdings.length && <p className="note" style={{ padding: "6px 0 12px" }}>저장된 투자 자산이 없어요.</p>}
           {brokerage.map((a) => (
             <div className="row money" key={a.id}>
-              <Avatar name={a.institution} icon={<Icon.chart />} tone="green" />
+              <InstitutionMark name={a.institution} />
               <div className="main"><div className="title">{won(a.balance)}</div><div className="sub">{a.name} · 예수금</div></div>
             </div>
           ))}

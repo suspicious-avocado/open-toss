@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { api, won } from "./api.ts";
-import { Avatar, CountUp, Icon, SeriesChart } from "./ui.tsx";
+import { InstitutionMark, TxnMark } from "./marks.tsx";
+import { CountUp, Icon, SeriesChart } from "./ui.tsx";
 
 export type CardUsage = {
   month: string; total: number;
   cards: { id: string; institution: string; name: string; number_tail: string | null; amount: number; count: number }[];
   monthly: { month: string; amount: number }[];
 };
-type CardTxn = { id: string; occurred_at: string; amount: number; description: string; account: string; category: string; category_source: string };
+type CardTxn = { id: string; occurred_at: string; amount: number; description: string; account: string; category_id: string; category: string; category_source: string };
 
 const PAGE = 30;
 const monthName = (month: string) => `${Number(month.slice(5))}월`;
@@ -60,7 +61,7 @@ export function Cards({ initial, version, onBack }: { initial: CardUsage; versio
           <div className="hero" style={{ marginBottom: 8 }}><CountUp value={usage.total} format={won} /></div>
           {usage.cards.map((c) => (
             <button className="row money" key={c.id} style={{ textAlign: "left" }} onClick={() => pickCard(c.id)}>
-              <Avatar name={c.institution} icon={<Icon.card />} />
+              <InstitutionMark name={c.institution} />
               <div className="main"><div className="title">{won(c.amount)}</div><div className="sub">{cardLabel(c)}</div></div>
               <span className="chev"><Icon.chevron /></span>
             </button>
@@ -86,7 +87,7 @@ export function Cards({ initial, version, onBack }: { initial: CardUsage; versio
             {!txns.length && <p className="muted small" style={{ padding: "14px 0" }}>{monthName(month)}에 쓴 내역이 없습니다.</p>}
             {txns.slice(0, shown).map((t) => (
               <div className="row" key={t.id}>
-                <Avatar name={t.description} />
+                <TxnMark txn={t} />
                 <div className="main">
                   <div className="title">{t.description}</div>
                   <div className="sub">{t.occurred_at.slice(5)} · {t.account}</div>

@@ -36,6 +36,30 @@ export const Icon = {
   gem: I("M6 4h12l3 5-9 11L3 9zM3 9h18M9 4l-1 5 4 11 4-11-1-5"),
   share: I("M12 15V4M8 8l4-4 4 4M6 12v6.500A1.500 1.500 0 0 0 7.500 20h9a1.500 1.500 0 0 0 1.500-1.500V12"),
   more: I("M12 6v.01M12 12v.01M12 18v.01"),
+  // 가맹점 유형 (marks.tsx에서 분류마다 하나씩 쓴다)
+  utensils: I("M7 3v6.5a2 2 0 0 0 4 0V3M9 3v18M17 21V3c-1.5.8-2.5 2.5-2.5 5v6H17"),
+  cup: I("M5 9h11v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4zM16 10.5h1.500a2.5 2.5 0 0 1 0 5H16M8 3v2.5M12 3v2.5"),
+  bowl: I("M4 11.5h16a8 8 0 0 1-4.5 7.200V20h-7v-1.300A8 8 0 0 1 4 11.5zM7 8l12-4"),
+  cart: I("M3.5 5h2.200l2.300 10h9.600l1.900-7H6.800M9.5 19.5h.01M16.5 19.5h.01"),
+  store: I("M4 9.5 5.5 5h13L20 9.5M4 9.5V19h16V9.5M4 9.5a2.670 2.670 0 0 0 5.330 0 2.670 2.670 0 0 0 5.340 0 2.670 2.670 0 0 0 5.330 0M10 19v-4.5h4V19"),
+  bus: I("M6 4.5h12A1.5 1.5 0 0 1 19.5 6v10.5h-15V6A1.5 1.5 0 0 1 6 4.5zM4.5 11.5h15M7 16.5V19M17 16.5V19M8 14h.01M16 14h.01"),
+  fuel: I("M5 20V6a1.5 1.5 0 0 1 1.5-1.5h6A1.5 1.5 0 0 1 14 6v14M4 20h11M5 10.5h9M14 13h1.500a1.5 1.5 0 0 1 1.5 1.5v2a1.5 1.5 0 0 0 3 0V9l-2.5-2.5"),
+  bolt: I("M13 3 5.5 13.5H11L10 21l8-11h-5.500z"),
+  bag: I("M5.5 8h13l1 12h-15zM9 8V7a3 3 0 0 1 6 0v1"),
+  box: I("M4 8l8-4 8 4v8.500l-8 4-8-4zM4 8l8 4 8-4M12 12v8.500"),
+  shirt: I("M8.5 4 4 6.5 5.5 10 8 9v11h8V9l2.5 1L20 6.5 15.5 4a3.5 3.5 0 0 1-7 0z"),
+  play: I("M5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5v-11A1.5 1.5 0 0 1 5.5 5zM10.5 9.5v5l4-2.5z"),
+  cross: I("M9.5 4h5v5.500H20v5h-5.500V20h-5v-5.500H4v-5h5.500z"),
+  ticket: I("M4 7h16v3.500a1.5 1.5 0 0 0 0 3V17H4v-3.500a1.5 1.5 0 0 0 0-3zM14 7v2M14 11v2M14 15v2"),
+  suitcase: I("M5.5 8h13A1.5 1.5 0 0 1 20 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5v-8A1.5 1.5 0 0 1 5.5 8zM9 8V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M4 13h16"),
+  book: I("M5 5.5A1.5 1.5 0 0 1 6.5 4H19v13H6.500A1.5 1.5 0 0 0 5 18.5zM5 18.5A1.5 1.5 0 0 0 6.5 20H19v-3"),
+  percent: I("M6 18 18 6M7.5 9.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM16.5 18.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"),
+  shield: I("M12 3.5l7 2.5v5.500c0 4.200-2.800 7.300-7 9-4.200-1.700-7-4.800-7-9V6zM9 12l2.200 2.200L15 10.5"),
+  receipt: I("M6 3.5h12v17l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5-2 1.5zM9 8.5h6M9 12.5h6"),
+  gift: I("M4 9h16v4H4zM5.5 13v7h13v-7M12 9v11M12 9c-1-3-2.200-4.500-3.800-4.500a2.250 2.250 0 0 0 0 4.500zM12 9c1-3 2.200-4.500 3.800-4.500a2.250 2.250 0 0 1 0 4.500z"),
+  tag: I("M4 4h7.500l8.500 8.500-7.500 7.500L4 11.5zM8.5 8.5h.01"),
+  undo: I("M9 6 5 10l4 4M5 10h9a4.5 4.5 0 0 1 0 9h-2"),
+  swap: I("M5 8.5h13M14.5 5 18 8.5 14.5 12M19 15.5H6M9.5 12 6 15.5 9.5 19"),
 };
 
 /** 앱 표지. 아이콘 파일(web/public/icon.svg)과 같은 그림이다. */
@@ -46,12 +70,33 @@ export const Mark = () => (
 );
 
 const TONES = ["blue", "teal", "green", "orange", "purple", "red"];
-/** 이름 첫 글자를 넣은 둥근 네모. 같은 이름은 늘 같은 색이 된다. */
-export function Avatar({ name, icon, tone }: { name: string; icon?: ReactNode; tone?: string }) {
+/**
+ * 이름 첫 글자(또는 label)를 넣은 둥근 네모. 색을 주지 않으면 같은 이름은 늘 같은 색이 된다.
+ * solid는 색을 가득 채운 모양으로, 금융사 표시에 쓴다.
+ */
+export function Avatar({ name, icon, tone, label, solid, small, logo }: { name: string; icon?: ReactNode; tone?: string; label?: string; solid?: boolean; small?: boolean; logo?: string }) {
   let hash = 0;
   for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
   const color = tone ?? TONES[hash % TONES.length];
-  return <span className="avatar" style={{ "--tone": `var(--c-${color})` } as CSSProperties} aria-hidden="true">{icon ?? [...name.trim()][0] ?? "·"}</span>;
+  return (
+    <span className={`avatar${solid ? " solid" : ""}${small ? " sm" : ""}`} data-tone={color} style={{ "--tone": `var(--c-${color})` } as CSSProperties} aria-hidden="true">
+      {icon ?? label ?? [...name.trim()][0] ?? "·"}
+      {logo && <Logo src={logo} />}
+    </span>
+  );
+}
+
+// 받지 못한 로고는 이 화면이 열려 있는 동안 다시 묻지 않는다.
+const missingLogos = new Set<string>();
+/** 글자 표시 위에 겹쳐 올리는 로고 그림. 다 받으면 서서히 나타나고, 없으면 글자 표시가 그대로 남는다. */
+function Logo({ src }: { src: string }) {
+  const [state, setState] = useState<"loading" | "ready" | "missing">(missingLogos.has(src) ? "missing" : "loading");
+  if (state === "missing") return null;
+  return (
+    <span className={`logo${state === "ready" ? " ready" : ""}`}>
+      <img src={src} alt="" onLoad={() => setState("ready")} onError={() => { missingLogos.add(src); setState("missing"); }} />
+    </span>
+  );
 }
 
 /** 서버가 계산한 QR 무늬(행마다 0·1 문자열)를 그린다. 스캔이 되도록 늘 흰 바탕에 검은 무늬로 둔다. */

@@ -19,6 +19,7 @@ import { autostartStatus, disableAutostart, enableAutostart } from "./autostart.
 import * as chat from "./chat.ts";
 import { createDeviceRegistry, deviceLabel, formatCode, PairingError, type DeviceInfo } from "./devices.ts";
 import { candidateEndpoints, classifySource, lanAddresses, tailnetAddresses, tailscaleHttpsUrl, type SourceClass } from "./network.ts";
+import { createLogos } from "./logos.ts";
 import { settings, updateSettings } from "./settings.ts";
 import { getUpload, MAX_BYTES, pruneUploads, readUpload, saveUpload } from "./uploads.ts";
 
@@ -267,6 +268,16 @@ route("GET", "/api/cards", ({ url }) => {
 route("PATCH", "/api/transactions/:id", ({ params, body }) => {
   ledger.setCategoryByUser(params[0], String(body.categoryId));
   return { ok: true };
+});
+
+// 금융사 로고. 처음 한 번만 그 금융사 홈페이지에서 받아 데이터 폴더에 둔다. 데모 모드는 밖으로 나가지 않는다.
+const logos = createLogos({ dir: join(DATA_DIR, "logos"), enabled: !DEMO });
+route("GET", "/api/logos/:id", async ({ res, params }) => {
+  const logo = await logos.get(params[0]);
+  if (!logo) throw new HttpError(404, "로고가 없습니다.");
+  res.writeHead(200, { "content-type": logo.mime, "cache-control": "private, max-age=604800", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox" });
+  res.end(logo.data);
+  return STREAMING;
 });
 
 // ── 직접 적는 자산 (집·보증금, 자동차 등) ────────────────────────────────

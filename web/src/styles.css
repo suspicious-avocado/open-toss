@@ -9,6 +9,8 @@
   --chart: #3182f6; --chart-soft: #c9e2ff;
   --dim: rgba(0, 0, 0, 0.45); --shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
   --c-blue: #3182f6; --c-teal: #18a5a5; --c-green: #03b26c; --c-orange: #fe9800; --c-purple: #a234c7; --c-red: #f04452;
+  --c-yellow: #ffd43b; --c-yellow-ink: #3d3000; --c-gray: #6b7684; --c-black: #333d4b;
+  --logo-bg: #ffffff; /* 금융사 로고는 흰 바탕에 맞춰 만든 그림이라 어두운 화면에서도 흰 바탕에 둔다 */
   --radius: 20px; --nav-h: 60px;
   /* 움직임 기준값. 길이와 가속은 여기 것만 쓴다 (아래 "움직임" 절 참고). */
   --t-fast: 120ms; --t: 200ms; --t-slow: 360ms;
@@ -24,6 +26,7 @@
     --chart: #4593fc; --chart-soft: #23395e;
     --dim: rgba(0, 0, 0, 0.6); --shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
     --c-blue: #4593fc; --c-teal: #30b6b6; --c-green: #15c47e; --c-orange: #ffa927; --c-purple: #c770e4; --c-red: #f66570;
+    --c-yellow: #ffd43b; --c-yellow-ink: #3d3000; --c-gray: #9e9ea4; --c-black: #4a4a57;
     color-scheme: dark;
   }
 }
@@ -35,6 +38,7 @@
   --chart: #4593fc; --chart-soft: #23395e;
   --dim: rgba(0, 0, 0, 0.6); --shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
   --c-blue: #4593fc; --c-teal: #30b6b6; --c-green: #15c47e; --c-orange: #ffa927; --c-purple: #c770e4; --c-red: #f66570;
+    --c-yellow: #ffd43b; --c-yellow-ink: #3d3000; --c-gray: #9e9ea4; --c-black: #4a4a57;
   color-scheme: dark;
 }
 :root {
@@ -111,6 +115,13 @@ a { color: var(--brand-text); }
 .avatar { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; flex-shrink: 0; font-size: 16px; font-weight: 700;
   color: var(--tone, var(--c-blue)); background: color-mix(in srgb, var(--tone, var(--c-blue)) 15%, transparent); }
 .avatar svg { width: 22px; height: 22px; }
+/* 금융사 표시: 색을 가득 채우고 줄인 이름을 적는다. 노란 바탕에는 어두운 글자를 쓴다. */
+.avatar.solid { position: relative; background: var(--tone, var(--c-blue)); color: var(--brand-ink); font-size: 13px; letter-spacing: -0.04em; }
+.avatar.solid[data-tone="yellow"] { color: var(--c-yellow-ink); }
+.avatar .logo { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; background: var(--logo-bg); opacity: 0; transition: opacity var(--t) var(--ease); }
+.avatar .logo.ready { opacity: 1; }
+.avatar .logo img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
+.avatar.sm { width: 32px; height: 32px; border-radius: 10px; font-size: 13px; } .avatar.sm svg { width: 18px; height: 18px; }
 .muted { color: var(--ink-3); } .small { font-size: 13px; }
 .hero-label { font-size: 14px; font-weight: 500; color: var(--ink-3); }
 .hero { font-size: 30px; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; margin-top: 4px; line-height: 1.25; }

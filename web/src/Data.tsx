@@ -3,6 +3,7 @@ import { api, won, wonShort } from "./api.ts";
 import { Assets, type AssetItem, type SectionId } from "./Assets.tsx";
 import { BellButton } from "./Bell.tsx";
 import { Cards, type CardUsage } from "./Cards.tsx";
+import { CategoryMark, InstitutionMark, TxnMark } from "./marks.tsx";
 import { Avatar, CountUp, HBars, Icon, SeriesChart, Sheet, Skeleton } from "./ui.tsx";
 
 export type Overview = {
@@ -10,7 +11,7 @@ export type Overview = {
   assets: AssetItem[];
   accounts: { id: string; institution: string; kind: string; name: string; number_tail: string | null; balance: number }[];
   holdings: { id: string; name: string; symbol: string | null; quantity: number; value: number; avg_price: number | null; current_price: number | null }[];
-  loans: { id: string; name: string; balance: number; rate: number | null }[];
+  loans: { id: string; institution: string | null; name: string; balance: number; rate: number | null }[];
   monthly: { month: string; spend: number; income: number }[];
   byCategory: { name: string; amount: number }[];
   cardUsage: CardUsage;
@@ -121,7 +122,7 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
         <div className="card list">
           {assetAccounts.map((a) => (
             <div className="row money" key={a.id}>
-              <Avatar name={a.institution} />
+              <InstitutionMark name={a.institution} />
               <div className="main">
                 <div className="title">{won(a.balance)}</div>
                 <div className="sub">{a.name} · {KIND[a.kind] ?? a.kind}{a.number_tail ? ` · ${a.number_tail}` : ""}</div>
@@ -130,7 +131,7 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
           ))}
           {o.loans.map((l) => (
             <div className="row money" key={l.id}>
-              <Avatar name={l.name} icon={<Icon.card />} tone="red" />
+              {l.institution ? <InstitutionMark name={l.institution} /> : <Avatar name={l.name} icon={<Icon.card />} tone="red" />}
               <div className="main"><div className="title">{won(l.balance)}</div><div className="sub">{l.name}{l.rate != null ? ` · 연 ${(l.rate * 100).toFixed(2)}%` : ""}</div></div>
               <span className="tag">대출</span>
             </div>
@@ -231,7 +232,7 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
           {!txns.length && <p className="muted small" style={{ padding: "14px 0" }}>조건에 맞는 거래가 없습니다.</p>}
           {txns.slice(0, shown).map((t) => (
             <button className="row" key={t.id} style={{ width: "100%", textAlign: "left" }} onClick={() => setEditing(t)}>
-              <Avatar name={t.description} />
+              <TxnMark txn={t} />
               <div className="main">
                 <div className="title">{t.description}</div>
                 <div className="sub">{t.occurred_at.slice(5)} · {t.account}</div>
@@ -259,6 +260,7 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
                 setO(await api("/overview"));
                 void loadTxns();
               }}>
+              <CategoryMark id={c.id} name={c.name} small />
               <span className="main title" style={{ fontWeight: c.parentId ? 400 : 600 }}>{c.name}</span>
               {c.id === editing.category_id && <span className="tag blue">현재</span>}
             </button>
