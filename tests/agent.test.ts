@@ -18,9 +18,12 @@ const mcp = await import("../src/agent/mcp.ts");
 const tools = await import("../src/agent/tools.ts");
 const { settings, updateSettings } = await import("../src/server/settings.ts");
 const { IGNORE_EMBEDDED } = await import("../src/core/untrusted.ts");
+const { AskError, parseAsk } = await import("../src/core/ask.ts");
 type McpAudience = import("../src/agent/mcp.ts").McpAudience;
 type EngineEvent = import("../src/agent/engines.ts").EngineEvent;
 type RunInput = import("../src/agent/engines.ts").RunInput;
+type Part = import("../src/server/chat.ts").Part;
+type StreamEvent = import("../src/server/chat.ts").StreamEvent;
 
 chat.configure({ mcpUrl: (id) => `http://test/s/${id}` });
 jobs.configure({ mcpUrl: (id) => `http://test/r/${id}` });
@@ -191,7 +194,7 @@ async function rpc(audience: McpAudience, sessionId: string | null, method: stri
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
-    await mcp.handleMcp(req, res, JSON.parse(Buffer.concat(chunks).toString("utf8")), { sessionId, engine: "test", emit: () => {} }, audience);
+    await mcp.handleMcp(req, res, JSON.parse(Buffer.concat(chunks).toString("utf8")), { sessionId, engine: "test", emit: (e) => chat.emitUi(sessionId, e) }, audience);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   try {
@@ -380,4 +383,198 @@ test("돈이 필요할 때: 대출 경로 계산은 채팅과 읽기 전용 외�
   // 기간이 없는 후보는 원하는 기간이 있어야 계산한다.
   const noTerm = await rpc({ kind: "external" }, null, "tools/call", { name: "simulate_borrowing", arguments: { ...args, termMonths: undefined } });
   assert.ok(noTerm.isError && noTerm.content[0].text.includes("기간을 알 수 없는 후보"));
+});
+
+// ── 질문 카드 (ask_user) ──────────────────────────────────────────────────
+/** 에이전트가 하듯이 이 대화의 MCP로 ask_user를 부른다. */
+const askUser = (sessionId: string, args: unknown): Promise<{ isError?: boolean; content: { text: string }[] }> =>
+  rpc({ kind: "chat", sessionId }, sessionId, "tools/call", { name: "ask_user", arguments: args });
+const sessionOf = (input: RunInput) => (audienceOf(input.mcpUrl) as { sessionId: string }).sessionId;
+/** 대화에 남은 질문 카드. 저장된 답과 지금 만들고 있는 답을 함께 본다. */
+function asksOf(sessionId: string) {
+  let liveParts: Part[] = [];
+  chat.subscribe(sessionId, (e) => { if (e.type === "snapshot") liveParts = e.parts; })();
+  return [...chat.sessionMessages(sessionId).flatMap((m) => m.parts), ...liveParts].filter((p) => p.type === "ask");
+}
+const askError = (status: number, message: RegExp) => (e: unknown) => e instanceof AskError && e.status === status && message.test(e.message);
+const yesNo = (header: string) => ({ questions: [{ header, question: `${header} 질문입니다. 맞나요?`, options: [{ label: "예" }, { label: "아니오" }], input: false }] });
+
+test("질문 카드: ask_user를 부르면 답 속에 열린 카드가 생겨 대화에 남고, 카드로 보낸 답은 질문마다 한 줄인 사용자 메시지로 에이전트에게 간다", async () => {
+  const out: Record<string, Awaited<ReturnType<typeof askUser>>> = {};
+  const income = { header: "연소득", question: "세전 연소득이 얼마인가요?", input: { kind: "amount" } };
+  const work = { header: "고용 형태", question: "지금 어떻게 일하고 계세요?", options: [{ label: "정규직" }, { label: "계약직" }, { label: "프리랜서·자영업" }], input: false };
+  let turn = 0;
+  const play = async function* (input: RunInput): AsyncGenerator<EngineEvent> {
+    if (turn++ > 0) return yield { type: "text", delta: "연소득 6,200만원으로 계산했어요." };
+    const sid = sessionOf(input);
+    yield { type: "tool", id: "a1", name: "ask_user", status: "start", input: { questions: [income, work] } };
+    // 받을 수 없는 질문은 고칠 점을 적어 거절하고, 화면에는 아무것도 띄우지 않는다.
+    out.many = await askUser(sid, { questions: ["하나", "둘", "셋", "넷", "다섯"].map((header) => ({ ...income, header })) });
+    out.empty = await askUser(sid, { questions: [{ header: "주거", question: "어디에 사세요?", input: false }] });
+    out.long = await askUser(sid, { questions: [{ ...income, header: "세전 기준 연간 총소득 금액" }] });
+    out.ok = await askUser(sid, { note: "빌릴 수 있는 금액을 계산하려면 필요해요.", questions: [income, work] });
+    yield { type: "tool", id: "a1", name: "", status: "done" };
+    yield { type: "text", delta: "위 질문에 답해 주시면 이어서 계산할게요." };
+  };
+  script("claude", play);
+  script("codex", play);
+  const sid = chat.createSession("claude");
+  const events: StreamEvent[] = [];
+  chat.subscribe(sid, (e) => events.push(e));
+  chat.send({ sessionId: sid, display: "3천만 원이 필요해", prompt: "3천만 원이 필요해" });
+  await settle(sid);
+
+  assert.ok(out.many.isError && out.many.content[0].text.includes("질문은 한 번에 4개까지입니다"));
+  assert.ok(out.empty.isError && out.empty.content[0].text.includes("선택지(options)나 직접 입력(input) 중 하나는 있어야 합니다"));
+  assert.ok(out.long.isError && out.long.content[0].text.includes("header는 12자까지입니다"));
+  // 도구는 기다리지 않고 바로 돌아오며, 답이 다음 메시지로 온다는 것과 짧게 끝내라는 것을 알려 준다.
+  assert.ok(!out.ok.isError && /다음 사용자 메시지로 옵니다/.test(out.ok.content[0].text) && /한 문장 이내의 짧은 말로 이번 답변을 끝내세요/.test(out.ok.content[0].text));
+
+  // 카드는 답의 한 조각으로 저장된다: 진행 표시 → 카드 → 짧은 말.
+  const saved = chat.sessionMessages(sid).at(-1)!.parts;
+  assert.deepEqual(saved.map((p) => p.type), ["tool", "ask", "text"]);
+  assert.deepEqual(saved[0].type === "tool" && [saved[0].name, saved[0].label, saved[0].status], ["ask_user", "물어볼 내용 정리", "done"]);
+  const [ask] = asksOf(sid);
+  assert.ok(ask.type === "ask" && ask.askId.startsWith("ask_") && out.ok.content[0].text.includes(ask.askId));
+  assert.deepEqual([ask.status, ask.note, ask.answers], ["open", "빌릴 수 있는 금액을 계산하려면 필요해요.", undefined]);
+  assert.deepEqual(ask.questions, [
+    { header: "연소득", question: "세전 연소득이 얼마인가요?", options: [], multiSelect: false, input: { kind: "amount", unit: "만원" } },
+    { header: "고용 형태", question: "지금 어떻게 일하고 계세요?", options: [{ label: "정규직" }, { label: "계약직" }, { label: "프리랜서·자영업" }], multiSelect: false, input: false },
+  ]);
+  // 답하는 동안 화면에도 같은 카드가 실려 갔다.
+  assert.ok(events.some((e) => e.type === "parts" && e.parts.some((p) => p.type === "ask" && p.askId === ask.askId && p.status === "open")));
+
+  // 맞지 않는 답은 받지 않고, 카드는 열린 채로 둔다.
+  assert.throws(() => chat.answerAsk({ sessionId: sid, askId: ask.askId, answers: [{ index: 0, selected: [], text: "많이" }, { index: 1, selected: ["정규직"] }] }), askError(400, /금액은 0 이상의 정수/));
+  assert.throws(() => chat.answerAsk({ sessionId: sid, askId: ask.askId, answers: [{ index: 0, selected: [], text: "6200" }, { index: 1, selected: ["공무원"] }] }), askError(400, /없는 선택지/));
+  assert.throws(() => chat.answerAsk({ sessionId: sid, askId: "ask_none", answers: [] }), askError(404, /질문을 찾을 수 없습니다/));
+  assert.throws(() => chat.answerAsk({ sessionId: "chat_none", askId: ask.askId, answers: [] }), askError(404, /질문을 찾을 수 없습니다/));
+  assert.equal(asksOf(sid)[0].status, "open");
+
+  // 카드로 답하면 여느 메시지처럼 에이전트에게 간다.
+  calls.length = 0;
+  const answers = [{ index: 0, selected: [], text: "6,200" }, { index: 1, selected: ["정규직"] }];
+  const normalised = [{ index: 0, selected: [], text: "6200" }, { index: 1, selected: ["정규직"] }];
+  const text = "연소득: 6,200만원\n고용 형태: 정규직";
+  assert.deepEqual(chat.answerAsk({ sessionId: sid, askId: ask.askId, answers }), { status: "started", text, answers: normalised });
+  await settle(sid);
+  assert.ok(calls[0].input.prompt.endsWith(text));
+  // 엔진이 앞의 대화를 모를 때 건네는 요약에도 무엇을 물었는지가 들어간다.
+  assert.ok(calls[0].input.prompt.includes("[질문 카드: 연소득 — 세전 연소득이 얼마인가요? / 고용 형태 — 지금 어떻게 일하고 계세요?]"));
+  assert.deepEqual(texts(sid).slice(-2), [`user:${text}`, "assistant:연소득 6,200만원으로 계산했어요."]);
+  const done = asksOf(sid)[0];
+  assert.deepEqual([done.status, done.answers], ["answered", normalised]);
+  assert.deepEqual(events.filter((e) => e.type === "ask"), [{ type: "ask", askId: ask.askId, status: "answered", answers: normalised }]);
+  assert.deepEqual(all<{ trigger: string; status: string }>("SELECT trigger, status FROM agent_run WHERE session_id = ? ORDER BY created_at, rowid", sid).map((r) => `${r.trigger}:${r.status}`), ["user:completed", "user:completed"]);
+  // 두 번 답할 수는 없다.
+  assert.throws(() => chat.answerAsk({ sessionId: sid, askId: ask.askId, answers }), askError(409, /이미 답한 질문입니다/));
+  assert.equal(calls.length, 1);
+});
+
+test("질문 카드: 다시 물으면 앞의 카드는 바뀜으로, 글로 직접 답하면 직접 답함으로 닫힌다. 답하는 중에 보낸 답은 줄을 섰다가 간다", async () => {
+  let release = () => {}, reached = () => {};
+  const atGate = new Promise<void>((r) => { reached = r; });
+  let turn = 0;
+  const play = async function* (input: RunInput): AsyncGenerator<EngineEvent> {
+    const sid = sessionOf(input), n = turn++;
+    if (n === 0) {
+      await askUser(sid, yesNo("가"));
+      await askUser(sid, yesNo("나")); // 같은 답 안에서 다시 물었다
+      reached();
+      await new Promise<void>((r) => { release = r; });
+    } else if (n < 4) await askUser(sid, yesNo(["다", "라", "마"][n - 1]));
+    yield { type: "text", delta: `${n + 1}번째 답` };
+  };
+  script("claude", play);
+  script("codex", play);
+  const sid = chat.createSession("claude");
+  const events: StreamEvent[] = [];
+  chat.subscribe(sid, (e) => events.push(e));
+  const statuses = () => asksOf(sid).map((a) => [a.questions[0].header, a.status]);
+  const idOf = (header: string) => asksOf(sid).find((a) => a.questions[0].header === header)!.askId;
+  const yes = [{ index: 0, selected: ["예"] }];
+
+  chat.send({ sessionId: sid, display: "대출 여건 봐 줘", prompt: "대출 여건 봐 줘" });
+  await atGate;
+  // 열린 카드는 한 대화에 하나뿐이다.
+  assert.deepEqual(statuses(), [["가", "replaced"], ["나", "open"]]);
+  assert.throws(() => chat.answerAsk({ sessionId: sid, askId: idOf("가"), answers: yes }), askError(409, /질문이 바뀌었습니다/));
+
+  // 보내지 못한 답(대기열이 가득 참)은 카드를 닫지 않는다.
+  for (let i = 0; i < 10; i++) run("INSERT INTO chat_queue (id, session_id, display, prompt, created_at) VALUES (?, ?, '기다리는 글', '기다리는 글', ?)", newId("q"), sid, now());
+  assert.throws(() => chat.answerAsk({ sessionId: sid, askId: idOf("나"), answers: yes }), /기다리는 메시지가 10개/);
+  assert.deepEqual(statuses(), [["가", "replaced"], ["나", "open"]]);
+  run("DELETE FROM chat_queue WHERE session_id = ?", sid);
+
+  // 답하는 중에 카드로 답하면 줄을 서고, 카드는 바로 답함으로 바뀐다. 서버가 꺼져도 남도록 진행 기록에도 적힌다.
+  assert.deepEqual(chat.answerAsk({ sessionId: sid, askId: idOf("나"), answers: yes }), { status: "queued", text: "나: 예", answers: yes });
+  assert.deepEqual(statuses(), [["가", "replaced"], ["나", "answered"]]);
+  const progress = JSON.parse(get<{ parts: string }>("SELECT parts FROM agent_run WHERE session_id = ? AND status = 'running'", sid)!.parts) as Part[];
+  assert.deepEqual(progress.map((p) => p.type === "ask" && [p.status, p.answers]), [["replaced", undefined], ["answered", [{ index: 0, selected: ["예"] }]]]);
+  calls.length = 0;
+  release();
+  await settle(sid);
+  assert.ok(calls[0].input.prompt.endsWith("나: 예"));
+  assert.deepEqual(statuses(), [["가", "replaced"], ["나", "answered"], ["다", "open"]]);
+
+  // 카드를 두고 글로 적어 보내면 카드는 직접 답함으로 닫히고, 글은 그대로 간다.
+  calls.length = 0;
+  assert.equal(chat.send({ sessionId: sid, display: "그냥 평균으로 계산해 줘", prompt: "그냥 평균으로 계산해 줘" }).status, "started");
+  assert.deepEqual(statuses().at(-1), ["다", "dismissed"]);
+  assert.throws(() => chat.answerAsk({ sessionId: sid, askId: idOf("다"), answers: yes }), askError(409, /글로 직접 답하신 뒤라/));
+  await settle(sid);
+  assert.ok(calls[0].input.prompt.endsWith("그냥 평균으로 계산해 줘"));
+
+  // '이어서 하기'는 카드를 닫지 않는다. 그 답에서 에이전트가 다시 물으면 지난 답 속의 카드가 바뀜으로 닫힌다.
+  assert.deepEqual(statuses().at(-1), ["라", "open"]);
+  chat.resume(sid);
+  assert.deepEqual(statuses().at(-1), ["라", "open"]);
+  await settle(sid);
+  assert.deepEqual(statuses(), [["가", "replaced"], ["나", "answered"], ["다", "dismissed"], ["라", "replaced"], ["마", "open"]]);
+  // 상태가 바뀔 때마다 보고 있는 화면에 알린다.
+  assert.deepEqual(events.filter((e) => e.type === "ask").map((e) => e.type === "ask" && [e.askId, e.status]), [
+    [idOf("가"), "replaced"], [idOf("나"), "answered"], [idOf("다"), "dismissed"], [idOf("라"), "replaced"],
+  ]);
+});
+
+test("질문 카드: 서버가 꺼졌다 켜져도 열려 있던 카드는 대화에 남고, 그 카드로 답할 수 있다", async () => {
+  script("claude", say("이어서 계산했어요"));
+  script("codex", say("이어서 계산했어요"));
+  const sid = chat.createSession("claude");
+  const cut = runs.createRun({ kind: "chat", trigger: "user", sessionId: sid, engine: "claude", title: "대출 여건 봐 줘" });
+  runs.startRun(cut, "claude");
+  const { questions } = parseAsk({ questions: [{ header: "신용점수", question: "신용점수는 몇 점인가요?", input: { kind: "number", unit: "점" } }] });
+  runs.saveProgress(cut, [{ type: "tool", id: "t1", name: "ask_user", status: "start" }, { type: "ask", askId: "ask_cut", questions, status: "open" }]);
+  chat.recover();
+  assert.deepEqual(chat.sessionMessages(sid).at(-1)!.parts.map((p) => (p.type === "ask" ? p.status : p.type)), ["tool", "open", "cut"]);
+
+  calls.length = 0;
+  assert.deepEqual(chat.answerAsk({ sessionId: sid, askId: "ask_cut", answers: [{ index: 0, selected: [], text: "870" }] }), { status: "started", text: "신용점수: 870점", answers: [{ index: 0, selected: [], text: "870" }] });
+  await settle(sid);
+  assert.ok(calls[0].input.prompt.endsWith("신용점수: 870점"));
+  assert.deepEqual(asksOf(sid).map((a) => [a.status, a.answers]), [["answered", [{ index: 0, selected: [], text: "870" }]]]);
+});
+
+test("질문 카드 도구는 사용자가 보고 있는 채팅에만 열린다. 백그라운드 작업과 외부 AI에는 허용 목록이나 설정으로도 열리지 않는다", async () => {
+  assert.ok((await listed({ kind: "chat", sessionId: "chat_none" })).includes("ask_user"));
+  // 백그라운드 작업: 루틴의 도구 목록에 없고, 허용 목록에 이름을 적어 넣어도 보이지 않는다.
+  assert.ok(!jobs.READ_TOOLS.includes("ask_user"));
+  const job = await listed({ kind: "job", allow: [...jobs.READ_TOOLS, "ask_user"] });
+  assert.ok(!job.includes("ask_user") && job.includes("finance_overview"));
+  // 외부 AI: 읽기 전용이든 기록까지 열었든 없다.
+  assert.ok(!(await listed({ kind: "external" })).includes("ask_user"));
+  updateSettings({ externalMcpWrite: true });
+  try { assert.ok(!(await listed({ kind: "external" })).includes("ask_user")); }
+  finally { updateSettings({ externalMcpWrite: false }); }
+  assert.ok(!mcp.toolsForAudience({ kind: "external" }).some((t) => t.interactive) && mcp.toolsForAudience({ kind: "chat", sessionId: "chat_none" }).some((t) => t.interactive));
+
+  // 목록에 없는 쪽에서 직접 불러도 거절되고, 답하고 있지 않은 대화에는 카드를 끼울 곳이 없다.
+  const hidden = await rpc({ kind: "external" }, null, "tools/call", { name: "ask_user", arguments: yesNo("가") });
+  assert.ok(!hidden || hidden.isError);
+  const tool = tools.TOOLS.find((t) => t.name === "ask_user")!;
+  await assert.rejects(tool.handler(yesNo("가"), { sessionId: null, engine: "job", emit: () => {} }), /사용자가 보고 있는 채팅에서만/);
+  const idle = chat.createSession("claude");
+  const late = await askUser(idle, yesNo("가"));
+  assert.ok(late.isError && late.content[0].text.includes("답하는 동안에만 물을 수 있습니다"));
+  assert.deepEqual(asksOf(idle), []);
 });

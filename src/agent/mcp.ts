@@ -7,16 +7,16 @@ import { TOOLS, toContent, type ToolContext, type ToolDef } from "./tools.ts";
 
 /**
  * MCP에 붙은 쪽이 누구인가.
- *  - chat: 앱 안의 채팅. 사용자가 보고 있으므로 전체 도구를 열고, 설정이 켜져 있으면 웹 조사 도구도 연다.
+ *  - chat: 앱 안의 채팅. 사용자가 보고 있으므로 전체 도구(질문 카드 포함)를 열고, 설정이 켜져 있으면 웹 조사 도구도 연다.
  *  - job: 사용자 없이 도는 작업. 서버가 정해 준 이름의 도구만 연다.
  *  - external: 접속 토큰으로 들어온 외부 AI. 기본은 조회·시뮬레이션만, 설정에서 열면 기록까지.
  */
 export type McpAudience = { kind: "chat"; sessionId: string } | { kind: "job"; allow: string[] } | { kind: "external" };
 
-/** 그 쪽에 보여 줄 도구. 웹 조사 도구는 채팅이 아니면 어떤 설정으로도 열리지 않는다. */
+/** 그 쪽에 보여 줄 도구. 웹 조사 도구와 질문 카드(화면이 있어야 하는 도구)는 채팅이 아니면 어떤 설정으로도 열리지 않는다. */
 export function toolsForAudience(audience: McpAudience): readonly ToolDef[] {
   if (audience.kind === "chat") return webResearchEnabled() ? TOOLS : TOOLS.filter((t) => !t.web);
-  const offline = TOOLS.filter((t) => !t.web);
+  const offline = TOOLS.filter((t) => !t.web && !t.interactive);
   if (audience.kind === "job") return offline.filter((t) => audience.allow.includes(t.name));
   return settings().externalMcpWrite ? offline : offline.filter((t) => t.readOnly);
 }

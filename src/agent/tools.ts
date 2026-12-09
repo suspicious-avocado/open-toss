@@ -9,15 +9,19 @@ import * as routines from "../core/routines.ts";
 import * as assets from "../core/assets.ts";
 import { LENDER_TIERS, LOAN_KINDS, planBorrowing, debtService, type Candidate, type LenderTier, type LoanKind } from "../core/borrow.ts";
 import { loanRulesUsed } from "../core/loan-rules.ts";
+import { ASK_LIMITS, parseAsk, SKIP_LABEL, type AskQuestion } from "../core/ask.ts";
 import { webResearchEnabled } from "../server/settings.ts";
 import { createWebResearch, launchChrome, wrapWebContent, type WebResearchDeps } from "./web.ts";
 
 export type UiEvent =
   | { type: "approval"; approvalId: string }
   | { type: "dashboard"; dashboardId: string; title: string }
+  /** 질문 카드를 지금 만들고 있는 답에 끼운다. */
+  | { type: "ask"; askId: string; questions: AskQuestion[]; note?: string }
   | { type: "data_changed" };
 
-export type ToolContext = { sessionId: string | null; engine: string; emit: (e: UiEvent) => void };
+/** emit: 화면으로 보내는 이벤트. 실제로 화면에 실렸으면 true를 돌려준다 (답하는 중이 아니거나 화면이 없는 쪽이면 아니다). */
+export type ToolContext = { sessionId: string | null; engine: string; emit: (e: UiEvent) => boolean | void };
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 export type ToolDef = {
   name: string;
@@ -27,6 +31,8 @@ export type ToolDef = {
   readOnly: boolean;
   /** 웹 조사 도구. 사용자가 보고 있는 채팅에서만, 설정이 켜져 있을 때만 보인다. 백그라운드 작업과 외부 AI에는 열지 않는다. */
   web?: boolean;
+  /** 화면이 있어야 쓸 수 있는 도구(질문 카드). 사용자가 보고 있는 채팅에만 열고, 백그라운드 작업과 외부 AI에는 어떤 설정으로도 열지 않는다. */
+  interactive?: boolean;
   /** 채팅 화면의 진행 표시에 쓰는 말. 입력에 따라 달라질 수 있다. */
   label?: string | ((args: any) => string);
   /** 진행 표시 옆에 보여 줄 짧은 내용 (검색어, 읽는 사이트). 사용자가 무엇이 바깥으로 나갔는지 볼 수 있게 한다. */
@@ -38,7 +44,7 @@ const tools: ToolDef[] = [];
 const tool = <S extends z.ZodRawShape>(
   name: string, description: string, schema: S, readOnly: boolean,
   handler: (args: z.infer<z.ZodObject<S>>, ctx: ToolContext) => Promise<unknown>,
-  extra: { web?: boolean; label?: string | ((args: z.infer<z.ZodObject<S>>) => string); detail?: (args: z.infer<z.ZodObject<S>>) => string } = {},
+  extra: { web?: boolean; interactive?: boolean; label?: string | ((args: z.infer<z.ZodObject<S>>) => string); detail?: (args: z.infer<z.ZodObject<S>>) => string } = {},
 ) => tools.push({ name, description, schema, readOnly, handler, ...extra });
 
 // ── 데이터 조회 ───────────────────────────────────────────────────────────
@@ -325,6 +331,31 @@ tool("web_read", "웹 페이지 하나를 열어 본문 글을 읽는다 (약 8,
     const page = await webResearch.read(ctx.sessionId, a);
     return { content: [{ type: "text", text: wrapWebContent("페이지", { 주소: page.url }, page) }] };
   }, { web: true, label: "페이지 읽는 중", detail: (a) => new URL(a.url).hostname });
+
+// ── 사용자에게 묻기 (채팅에서만) ──────────────────────────────────────────
+// 질문을 글로 늘어놓는 대신 화면에 카드를 띄운다. 기다리지 않고 바로 돌아오며, 답은 사용자의 다음 메시지로 온다.
+// 개수·길이는 여기서 스키마로 막지 않고 parseAsk가 검사한다 (무엇을 고칠지 한국어로 알려 주려는 것).
+tool("ask_user", `사용자만 아는 것이 필요할 때 쓴다. 질문을 글로 나열하지 않고 화면에 질문 카드를 띄운다: 질문마다 눌러 고르는 선택지와 직접 입력 칸이 나오고, '${SKIP_LABEL}'는 자동으로 붙는다. 한 번에 1~${ASK_LIMITS.questions}개, 답을 가장 크게 바꾸는 것부터. 기다리지 않고 바로 돌아오고, 답은 사용자의 다음 메시지로 온다 ("연소득: 6,200만원"처럼 질문마다 한 줄). 부른 뒤에는 한 문장 이내의 짧은 말로 이번 답변을 끝낸다. 열린 카드가 있을 때 다시 부르면 앞의 카드를 대신한다.`,
+  { questions: z.array(z.object({
+      header: z.string().describe(`칩에 보일 아주 짧은 이름, ${ASK_LIMITS.header}자 이내. 예: 연소득, 고용 형태`),
+      question: z.string().describe("질문 한 문장 (한국어)"),
+      options: z.array(z.object({ label: z.string().describe("짧은 선택지"), description: z.string().optional().describe("선택지 아래에 붙는 한 줄 설명") })).optional()
+        .describe(`눌러 고르는 선택지 0~${ASK_LIMITS.options}개. 몇 가지로 대부분이 갈리는 질문에 준다. '${SKIP_LABEL}'는 넣지 않는다`),
+      multiSelect: z.boolean().optional().describe("true면 여러 개를 고를 수 있다"),
+      input: z.union([z.literal(false), z.object({
+        kind: z.enum(["text", "number", "amount"]).describe("text=글 / number=숫자(신용점수, 나이) / amount=금액(기본 단위 만원)"),
+        unit: z.string().optional().describe("입력 칸 뒤에 붙는 단위. amount는 생략하면 만원. 예: 점, 세, 원"),
+        placeholder: z.string().optional().describe("입력 칸의 예시 글"),
+      })]).optional().describe("직접 입력 칸. 생략하면 글 입력을 받는다. false면 선택지에서만 고른다. 선택지나 입력 중 하나는 있어야 한다"),
+    })).describe(`질문 1~${ASK_LIMITS.questions}개, 중요한 것부터`),
+    note: z.string().optional().describe("카드 위에 한 줄로 보일 말. 왜 묻는지") }, true,
+  async (a, ctx) => {
+    if (!ctx.sessionId) throw new Error("질문 카드는 사용자가 보고 있는 채팅에서만 띄울 수 있습니다. 가정을 밝히고 답하세요.");
+    const { questions, note } = parseAsk(a);
+    const askId = newId("ask");
+    if (ctx.emit({ type: "ask", askId, questions, ...(note ? { note } : {}) }) !== true) throw new Error("질문 카드를 띄우지 못했습니다. 답하는 동안에만 물을 수 있습니다.");
+    return `질문 ${questions.length}개를 사용자 화면에 카드로 띄웠습니다 (askId ${askId}). 사용자가 고르거나 적은 답은 다음 사용자 메시지로 옵니다. 질문마다 한 줄씩 "이름: 답"이고, 모르는 것은 '${SKIP_LABEL}'로 옵니다. 같은 질문을 글로 되풀이하지 말고, 다른 도구도 더 부르지 말고, 한 문장 이내의 짧은 말로 이번 답변을 끝내세요.`;
+  }, { interactive: true, label: "물어볼 내용 정리" });
 
 // ── 목표와 액션플랜 ───────────────────────────────────────────────────────
 const planStep = z.object({

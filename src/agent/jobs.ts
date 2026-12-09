@@ -31,8 +31,8 @@ type JobSpec = {
   onDone?: (result: JobResult) => void;
 };
 
-// 루틴이 쓰는 도구: 원장을 바꾸지 않는 조회·시뮬레이션(대출 경로 계산 포함). 웹 조사 도구는 사용자 없이 도는 작업에 열지 않는다.
-export const READ_TOOLS = TOOLS.filter((t) => t.readOnly && !t.web).map((t) => t.name);
+// 루틴이 쓰는 도구: 원장을 바꾸지 않는 조회·시뮬레이션(대출 경로 계산 포함). 웹 조사 도구와 질문 카드는 사용자 없이 도는 작업에 열지 않는다.
+export const READ_TOOLS = TOOLS.filter((t) => t.readOnly && !t.web && !t.interactive).map((t) => t.name);
 // 실행 중인 작업이 쓸 수 있는 도구. 작업이 끝나면 지워져 그 주소는 더 쓸 수 없다.
 const scopes = new Map<string, string[]>();
 export const runScope = (runId: string) => scopes.get(runId) ?? null;

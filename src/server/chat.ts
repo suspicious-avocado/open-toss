@@ -3,6 +3,7 @@
 //  - 답하는 중에 들어온 메시지는 대기열에 두었다가 차례대로 보낸다.
 //  - 구독 사용량 한도에 걸리면 다른 엔진으로 넘겨 이어 가고, 그 이유를 대화에 적는다.
 //  - 실행마다 기록을 남겨, 서버가 꺼졌다 켜지면 끊긴 답을 대화에 남기고 이어 갈 수 있게 한다.
+//  - 에이전트가 띄운 질문 카드(ask_user)는 답의 한 조각으로 남고, 카드로 보낸 답은 여느 메시지와 같은 길로 간다.
 import { all, get, run, now, newId } from "../core/db.ts";
 import { ENGINES, otherEngine, type EngineName } from "../agent/engines.ts";
 import {
@@ -10,6 +11,7 @@ import {
   type RunTrigger, type RunUsage, type TranscriptLine,
 } from "../agent/runs.ts";
 import { toolStep, webResearch, type UiEvent } from "../agent/tools.ts";
+import { asksIn, closeOpenAsks, markAnswered, prepareAnswer, type AskAnswer, type AskPart, type AskStatus } from "../core/ask.ts";
 import { settings } from "./settings.ts";
 import { inlineText, resolveUploads, uploadPath, type Upload } from "./uploads.ts";
 
@@ -24,6 +26,8 @@ export type Part =
   | { type: "tool"; id: string; name: string; status: "start" | "done" | "error"; input?: unknown; label?: string; detail?: string }
   | { type: "approval"; approvalId: string }
   | { type: "dashboard"; dashboardId: string; title: string }
+  /** 에이전트가 띄운 질문 카드. 상태와 (답했으면) 답이 함께 남는다. */
+  | AskPart
   /** open-toss가 덧붙이는 안내 (엔진 전환 이유 등). 에이전트에게는 보내지 않는다. */
   | { type: "note"; text: string }
   /** 서버가 꺼져 답이 여기서 끊겼다는 표시. 화면은 '이어서 하기'를 보여 준다. */
@@ -35,6 +39,8 @@ export type StreamEvent =
   | { type: "snapshot"; running: boolean; parts: Part[]; queue: QueueItem[]; startedAt: number | null }
   | { type: "parts"; parts: Part[]; startedAt: number }
   | { type: "queue"; queue: QueueItem[] }
+  /** 질문 카드의 상태가 바뀌었다 (답함, 글로 직접 답함, 새 질문으로 바뀜). 진행 중인 답 속의 카드든 지난 답 속의 카드든 이 이벤트로 알린다. */
+  | { type: "ask"; askId: string; status: AskStatus; answers?: AskAnswer[] }
   | { type: "data_changed" }
   | { type: "done" };
 
@@ -69,14 +75,65 @@ export function subscribe(sessionId: string, fn: (e: StreamEvent) => void) {
 
 const broadcast = (sessionId: string, e: StreamEvent) => listeners.get(sessionId)?.forEach((fn) => fn(e));
 
-/** 도구가 실행 중에 UI로 보내는 이벤트(승인 카드, 새 대시보드, 데이터 변경). */
-export function emitUi(sessionId: string | null, e: UiEvent) {
-  if (!sessionId) return;
-  if (e.type === "data_changed") return broadcast(sessionId, e);
+/**
+ * 도구가 실행 중에 UI로 보내는 이벤트(승인 카드, 새 대시보드, 질문 카드, 데이터 변경).
+ * 화면에 실렸으면 true. 답하는 중이 아니면 끼울 답이 없으므로 false다.
+ */
+export function emitUi(sessionId: string | null, e: UiEvent): boolean {
+  if (!sessionId) return false;
+  if (e.type === "data_changed") { broadcast(sessionId, e); return true; }
   const l = live.get(sessionId);
-  if (!l) return;
-  l.parts.push(e);
+  if (!l) return false;
+  if (e.type === "ask") {
+    // 한 대화에 열린 질문 카드는 하나다. 다시 물으면 앞의 카드는 '바뀜'으로 닫는다.
+    closeAsks(sessionId, "replaced");
+    l.parts.push({ ...e, status: "open" });
+    // 서버가 꺼져도 카드가 남도록 바로 적어 둔다.
+    saveProgress(l.runId, l.parts);
+  } else l.parts.push(e);
   broadcast(sessionId, { type: "parts", parts: l.parts, startedAt: l.startedAt });
+  return true;
+}
+
+// ── 질문 카드 ─────────────────────────────────────────────────────────────
+// 카드는 답의 한 조각이다. 답하는 중이면 진행 중인 답에, 끝났으면 저장된 메시지에 들어 있다.
+type AskRef = { part: AskPart; /** 바꾼 상태를 저장한다. */ commit: () => void };
+function askRefs(sessionId: string): AskRef[] {
+  const refs: AskRef[] = [];
+  const l = live.get(sessionId);
+  if (l) for (const part of asksIn(l.parts)) refs.push({ part, commit: () => saveProgress(l.runId, l.parts) });
+  const rows = all<{ id: string; parts: string }>(`SELECT id, parts FROM chat_message WHERE session_id = ? AND role = 'assistant' AND parts LIKE '%"type":"ask"%'`, sessionId);
+  for (const row of rows) {
+    let parts: Part[];
+    try { parts = JSON.parse(row.parts) as Part[]; } catch { continue; }
+    for (const part of asksIn(parts)) refs.push({ part, commit: () => run("UPDATE chat_message SET parts = ? WHERE id = ?", JSON.stringify(parts), row.id) });
+  }
+  return refs;
+}
+
+/** 열려 있는 질문 카드를 닫고(새 질문으로 바뀜 / 글로 직접 답함), 보고 있는 화면들에 알린다. */
+function closeAsks(sessionId: string, to: "replaced" | "dismissed") {
+  for (const ref of askRefs(sessionId)) {
+    if (!closeOpenAsks([ref.part], to).length) continue;
+    ref.commit();
+    broadcast(sessionId, { type: "ask", askId: ref.part.askId, status: to });
+  }
+}
+
+/**
+ * 질문 카드의 답을 받는다. 답을 검사해 카드를 '답함'으로 바꾸고, 질문마다 한 줄로 적은 글을 여느 메시지와 같은 길(send)로 보낸다.
+ * 그래서 답하는 중이면 줄을 서고, 엔진 전환과 재시작 복구도 다른 메시지와 똑같이 적용된다.
+ * 돌려주는 text는 에이전트에게 보낸 글, answers는 다듬은 답이다 (화면이 카드를 요약으로 접을 때 쓴다).
+ */
+export function answerAsk(input: { sessionId: string; askId: string; answers: unknown; engine?: EngineName }): { status: "started" | "queued" | "duplicate"; text: string; answers: AskAnswer[] } {
+  const refs = askRefs(input.sessionId);
+  const { ask, answers, text } = prepareAnswer(refs.map((r) => r.part), input.askId, input.answers);
+  // 먼저 보낸다. 보내지 못하면(대기열이 가득 참 등) 카드는 열린 채로 두어 다시 보낼 수 있게 한다.
+  const sent = send({ sessionId: input.sessionId, display: text, prompt: text, engine: input.engine, keepAsk: true });
+  markAnswered(ask, answers);
+  refs.find((r) => r.part === ask)!.commit();
+  broadcast(input.sessionId, { type: "ask", askId: ask.askId, status: "answered", answers });
+  return { ...sent, text, answers };
 }
 
 export const isRunning = (sessionId: string) => live.has(sessionId);
@@ -113,7 +170,7 @@ const clock = (at: number) => new Date(at).toLocaleTimeString("ko-KR", { hour: "
 const transcript = (sessionId: string): TranscriptLine[] =>
   sessionMessages(sessionId).map((m) => ({
     role: m.role as "user" | "assistant",
-    text: m.parts.map((p) => (p.type === "text" ? p.text : p.type === "file" ? `[첨부 파일: ${p.name}]` : "")).join("\n"),
+    text: m.parts.map((p) => (p.type === "text" ? p.text : p.type === "file" ? `[첨부 파일: ${p.name}]` : p.type === "ask" ? `[질문 카드: ${p.questions.map((q) => `${q.header} — ${q.question}`).join(" / ")}]` : "")).join("\n"),
   }));
 
 /**
@@ -142,6 +199,8 @@ export type SendInput = {
   attachments?: string[];
   /** 보낸 쪽이 붙인 메시지 번호. 같은 번호가 다시 오면(통신이 끊겨 다시 보낸 경우) 한 번만 받는다. */
   clientId?: string;
+  /** 열려 있는 질문 카드를 그대로 둔다 (카드로 보낸 답, '이어서 하기'). 사용자가 직접 적은 메시지는 열린 카드를 닫는다. */
+  keepAsk?: boolean;
 };
 
 /** 메시지를 받는다. 답하는 중이면 대기열에 두고, 아니면 바로 답하기 시작한다. */
@@ -154,8 +213,11 @@ export function send(input: SendInput): { status: "started" | "queued" | "duplic
     if (seen) return { status: "duplicate" };
   }
   const files = resolveUploads(input.attachments); // 없는 파일이면 줄을 세우기 전에 알린다
-  if (live.has(session.id)) {
-    if (queueOf(session.id).length >= MAX_QUEUE) throw new Error(`기다리는 메시지가 ${MAX_QUEUE}개입니다. 답이 끝난 뒤에 보내 주세요.`);
+  const busy = live.has(session.id);
+  if (busy && queueOf(session.id).length >= MAX_QUEUE) throw new Error(`기다리는 메시지가 ${MAX_QUEUE}개입니다. 답이 끝난 뒤에 보내 주세요.`);
+  // 질문 카드가 열려 있는데 글로 적어 보냈으면 그 글이 답이다. 카드는 '직접 답함'으로 닫고 메시지는 그대로 보낸다.
+  if (!input.keepAsk) closeAsks(session.id, "dismissed");
+  if (busy) {
     run("INSERT INTO chat_queue (id, session_id, client_id, display, prompt, engine, attachments, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       newId("q"), session.id, input.clientId ?? null, input.display, input.prompt, input.engine ?? null, files.length ? JSON.stringify(files.map((f) => f.id)) : null, now());
     broadcast(session.id, { type: "queue", queue: queueOf(session.id) });
@@ -180,7 +242,7 @@ export function sendNow(sessionId: string, queueId: string) {
 
 /** 서버가 꺼져 끊긴 답을 이어 가게 한다. */
 export function resume(sessionId: string): { status: "started" | "queued" | "duplicate" } {
-  return send({ sessionId, display: "이어서 해 줘", prompt: RESUME_PROMPT });
+  return send({ sessionId, display: "이어서 해 줘", prompt: RESUME_PROMPT, keepAsk: true });
 }
 
 function drain(sessionId: string) {

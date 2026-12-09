@@ -20,6 +20,7 @@ import { MAX_FILE_BYTES } from "../collect/tabular.ts";
 import { seedDemoLedger } from "../demo/seed.ts";
 import { autostartStatus, disableAutostart, enableAutostart } from "./autostart.ts";
 import * as chat from "./chat.ts";
+import { AskError } from "../core/ask.ts";
 import { createDeviceRegistry, deviceLabel, formatCode, PairingError, type DeviceInfo } from "./devices.ts";
 import { dropImport, pruneImports, readImport, stashImport } from "./imports.ts";
 import { candidateEndpoints, classifySource, lanAddresses, tailnetAddresses, tailscaleHttpsUrl, type SourceClass } from "./network.ts";
@@ -343,6 +344,16 @@ route("POST", "/api/sessions/:id/messages", ({ params, body }) => {
   const clientId = typeof body.clientId === "string" ? body.clientId.slice(0, 64) : undefined;
   const attachments = Array.isArray(body.attachments) ? body.attachments.filter((a: unknown): a is string => typeof a === "string") : undefined;
   return chat.send({ sessionId: params[0], display: text, prompt: text, engine, clientId, attachments });
+});
+// 질문 카드에 답한다. 답은 검사한 뒤 여느 메시지와 같은 길로 에이전트에게 간다.
+route("POST", "/api/sessions/:id/asks/:askId", ({ params, body }) => {
+  const engine = body.engine === "claude" || body.engine === "codex" ? (body.engine as EngineName) : undefined;
+  try {
+    return chat.answerAsk({ sessionId: params[0], askId: params[1], answers: body.answers, engine });
+  } catch (e) {
+    if (e instanceof AskError) throw new HttpError(e.status, e.message);
+    throw e;
+  }
 });
 route("POST", "/api/sessions/:id/queue/:qid/now", ({ params }) => (chat.sendNow(params[0], params[1]), { ok: true }));
 // 첨부 파일 보기 (대화 속 사진 등). 올리기는 아래 handle()에서 따로 받는다(JSON이 아니라 파일 그대로 오므로).
