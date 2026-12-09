@@ -1,0 +1,537 @@
+// 정적 데모(설치 없이 보는 화면): 가짜 데이터를 만드는 스크립트, 브라우저 안의 가짜 서버, 준비된 답변, 빌드 결과.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { simulateGoal, simulateHomePurchase, simulateRunway } from "../src/core/simulate.ts";
+import {
+  createDemoBackend, DEMO_UNAVAILABLE, monthlyTotals, nextRoutineRun, pickScript, spendByCategory,
+  type DemoEvent, type DemoFixtures, type DemoMessage, type DemoPart, type DemoScript,
+} from "../web/src/static-demo/backend.ts";
+import { won, wonShort } from "../web/src/static-demo/format.ts";
+import { SUGGESTIONS } from "../web/src/suggestions.ts";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const work = mkdtempSync(join(tmpdir(), "open-toss-static-demo-test-"));
+const node = (args: string[], env: Record<string, string | undefined> = {}) =>
+  execFileSync(process.execPath, ["--disable-warning=ExperimentalWarning", ...args], { cwd: ROOT, stdio: "pipe", env: { ...process.env, ...env } });
+function generate(name: string): string {
+  const out = join(work, name);
+  node([join(ROOT, "scripts/make-static-demo.ts"), "--out", out]);
+  return readFileSync(out, "utf8");
+}
+const raw = generate("fixtures.json");
+const fixtures = JSON.parse(raw) as DemoFixtures;
+const o = fixtures.overview;
+
+/** 기다림 없이 도는 가짜 서버. */
+const instant = (options: { streamed?: boolean } = {}) => createDemoBackend(fixtures, { sleep: async () => {}, streamed: () => options.streamed ?? true });
+const rejects = async (promise: Promise<unknown>) => promise.then(() => assert.fail("거절해야 하는 요청이 통과했습니다."), (e: Error & { status?: number }) => e);
+/** 새 대화에서 한 마디를 보내고 답이 끝날 때까지의 이벤트와 저장된 대화를 돌려준다. */
+async function ask(backend: ReturnType<typeof instant>, text: string) {
+  const { id } = (await backend.request("POST", "/sessions", {})) as { id: string };
+  const events: DemoEvent[] = [];
+  const done = new Promise<void>((finish) => backend.subscribe(id, (e) => { events.push(e); if (e.type === "done") finish(); }));
+  assert.deepEqual(await backend.request("POST", `/sessions/${id}/messages`, { text }), { status: "started" });
+  await done;
+  const { messages } = (await backend.request("GET", `/sessions/${id}`)) as { messages: DemoMessage[] };
+  return { id, events, messages };
+}
+const textOf = (parts: DemoPart[]) => parts.map((p) => (p.type === "text" ? p.text : "")).join("");
+const scriptFor = (id: string): DemoScript => fixtures.demo.scripts.find((s) => s.id === id) ?? assert.fail(`준비된 답변 ${id}가 없습니다.`);
+
+// ── 가짜 데이터 ───────────────────────────────────────────────────────────
+test("가짜 데이터에는 화면이 처음 그리는 데 필요한 것이 모두 들어 있다", () => {
+  assert.deepEqual(fixtures.session, { role: "owner", device: null, mode: "demo" });
+  assert.equal(fixtures.state.mode, "demo");
+  assert.equal(fixtures.today, "2026-12-06");
+  assert.equal(o.month, "2026-12");
+  assert.ok(o.accounts.length >= 6 && o.holdings.length >= 3);
+  assert.equal(fixtures.transactions.length, o.txnCount);
+  assert.ok(fixtures.categories.some((c) => c.id === "food.delivery"));
+  assert.deepEqual(Object.keys(fixtures.cards), o.monthly.map((m) => m.month));
+  assert.deepEqual(fixtures.cards[o.month], o.cardUsage);
+  assert.ok(fixtures.dashboards.length >= 2);
+  for (const d of fixtures.dashboards) assert.equal(fixtures.boards[d.id].widgets.length, d.widgetCount);
+  for (const board of Object.values(fixtures.boards)) for (const w of board.widgets) assert.ok(!w.error && (w.rows as unknown[]).length > 0, `${board.title}의 위젯이 비어 있습니다.`);
+  assert.equal(fixtures.alerts.length, 2);
+  assert.equal(fixtures.notifications.filter((n) => !n.read).length, 1);
+  assert.equal(fixtures.state.unread, 1);
+  assert.equal(fixtures.routines.length, 1);
+  assert.ok(fixtures.runs.length >= 1);
+  assert.deepEqual(fixtures.goals, []);
+  assert.deepEqual(fixtures.sessions, []);
+});
+
+test("가짜 데이터의 수집 시각은 고정돼 있고, 두 번 만들어도 같은 내용이 나온다", () => {
+  assert.equal(o.lastSync?.finished_at, "2026-12-06T00:00:00.000Z");
+  assert.equal(generate("again.json"), raw);
+});
+
+test("가짜 데이터에는 토큰, 이 컴퓨터의 경로, 긴 숫자열이 없다", () => {
+  const strings: string[] = [];
+  const walk = (value: unknown) => {
+    if (typeof value === "string") strings.push(value);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === "object") for (const [key, child] of Object.entries(value)) { strings.push(key); walk(child); }
+  };
+  walk(fixtures);
+  assert.ok(strings.length > 1000);
+  // 절대 경로의 머리 부분. 이 파일에 그 글자가 그대로 남지 않게 조각으로 적는다.
+  const absolute = new RegExp(`(^|[\\s"'=(])(/(${["Users", "home", "private", "tmp", "var", "opt", "etc"].join("|")})/|[A-Za-z]:\\\\)`);
+  for (const s of strings) {
+    assert.doesNotMatch(s, /\d{7,}/, `긴 숫자열: ${s}`);
+    assert.doesNotMatch(s, /[A-Za-z0-9_-]{24,}/, `토큰처럼 보이는 글: ${s}`);
+    assert.doesNotMatch(s, absolute, `경로: ${s}`);
+    assert.doesNotMatch(s, /https?:\/\/|\/mcp\/|token|password|secret/i, `주소나 비밀값: ${s}`);
+  }
+  assert.equal(fixtures.state.externalMcp, null);
+  assert.deepEqual(fixtures.phone, { access: false, hostPinned: false, tailscale: false, endpoints: [], devices: [], offer: null });
+  assert.deepEqual(fixtures.state.collect, { state: "idle", configured: false, startedAt: null, finishedAt: null, summary: null, error: null, nextAt: null });
+  // 계좌·카드 번호는 끝 네 자리만.
+  for (const a of o.accounts) assert.match(a.number_tail ?? "", /^\d{4}$/);
+});
+
+test("가짜 데이터의 요약 값은 거래 목록에서 다시 계산한 값과 같다", () => {
+  const byName = (list: { name: string; amount: number }[]) => Object.fromEntries(list.map((c) => [c.name, c.amount]));
+  assert.deepEqual(byName(spendByCategory(fixtures.transactions, o.month)), byName(o.byCategory));
+  assert.deepEqual(monthlyTotals(fixtures.transactions), o.monthly);
+  assert.equal(fixtures.transactions.filter((t) => t.category_source === "pending").length, o.pendingCount);
+  assert.deepEqual(Object.keys(fixtures.demo.classify).sort(), fixtures.transactions.filter((t) => t.category_source === "pending").map((t) => t.id).sort());
+  for (const [month, usage] of Object.entries(fixtures.cards)) {
+    const spent = fixtures.transactions.filter((t) => t.account_kind === "card" && t.occurred_at.startsWith(month)).reduce((sum, t) => sum - t.amount, 0);
+    assert.equal(usage.total, spent, `${month} 카드값`);
+  }
+  const sorted = [...fixtures.transactions].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+  assert.deepEqual(fixtures.transactions.map((t) => t.occurred_at), sorted.map((t) => t.occurred_at));
+});
+
+// ── 가짜 서버: 조회 ───────────────────────────────────────────────────────
+test("가짜 서버는 조회 경로마다 가짜 데이터를 그대로 돌려준다", async () => {
+  const b = instant();
+  const get = (path: string) => b.request("GET", path);
+  assert.deepEqual(await get("/session"), fixtures.session);
+  assert.deepEqual(await get("/state"), fixtures.state);
+  assert.deepEqual(await get("/collect"), fixtures.state.collect);
+  assert.deepEqual(await get("/autostart"), fixtures.autostart);
+  assert.deepEqual(await get("/phone"), fixtures.phone);
+  assert.deepEqual(await get("/overview"), o);
+  assert.deepEqual(await get("/categories"), fixtures.categories);
+  assert.deepEqual(await get("/goals"), fixtures.goals);
+  assert.deepEqual(await get("/dashboards"), fixtures.dashboards);
+  for (const d of fixtures.dashboards) assert.deepEqual(await get(`/dashboards/${d.id}`), fixtures.boards[d.id]);
+  assert.deepEqual(await get("/alerts"), fixtures.alerts);
+  assert.deepEqual(await get("/notifications"), fixtures.notifications);
+  assert.deepEqual(await get("/runs"), fixtures.runs);
+  assert.deepEqual(await get("/sessions"), fixtures.sessions);
+  for (const [month, usage] of Object.entries(fixtures.cards)) assert.deepEqual(await get(`/cards?month=${month}`), usage);
+  assert.deepEqual(await get("/cards"), o.cardUsage);
+  assert.deepEqual(await get("/cards?month=2027-03"), { ...o.cardUsage, month: "2027-03", total: 0, cards: o.cardUsage.cards.map((c) => ({ ...c, amount: 0, count: 0 })) });
+  assert.equal((await rejects(get("/nothing"))).status, 404);
+  assert.equal((await rejects(get("/dashboards/dash_none"))).message, "대시보드를 찾을 수 없습니다.");
+  assert.equal((await rejects(get("/sessions/chat_none"))).status, 404);
+});
+
+test("가짜 서버의 루틴은 예정 시각이 지났으면 지금 기준 다음 시각으로 보여 준다", async () => {
+  const [routine] = (await instant().request("GET", "/routines")) as DemoFixtures["routines"];
+  assert.deepEqual({ ...routine, next_run_at: "" }, { ...fixtures.routines[0], next_run_at: "" });
+  assert.ok(new Date(routine.next_run_at) > new Date());
+  const monday = nextRoutineRun({ cadence: "weekly", hour: 9, weekday: 1, month_day: null }, new Date(2026, 11, 6, 10));
+  assert.deepEqual([monday.getDate(), monday.getDay(), monday.getHours()], [7, 1, 9]);
+  assert.equal(nextRoutineRun({ cadence: "monthly", hour: 8, weekday: null, month_day: 31 }, new Date(2027, 1, 10)).getDate(), 28);
+});
+
+test("가짜 서버의 거래 조회는 실제 서버처럼 조건으로 거르고 개수를 자른다", async () => {
+  const b = instant();
+  const list = async (query: string) => (await b.request("GET", `/transactions?${query}`)) as DemoFixtures["transactions"];
+  assert.deepEqual(await b.request("GET", "/transactions"), fixtures.transactions.slice(0, 100));
+  assert.equal((await list("limit=120")).length, 120);
+  assert.equal((await list("limit=9999")).length, 300);
+  const pending = await list("limit=120&pending=1");
+  assert.equal(pending.length, o.pendingCount);
+  const food = await list("limit=300&group=" + encodeURIComponent("식비"));
+  assert.ok(food.length > 50 && food.every((t) => t.category_group === "식비"));
+  const found = await list("limit=300&q=" + encodeURIComponent("스타벅스"));
+  assert.ok(found.length > 5 && found.every((t) => t.description.includes("스타벅스")));
+  const card = o.cardUsage.cards[0];
+  const onCard = await list(`kind=card&month=${o.month}&limit=300&account=${card.id}`);
+  assert.equal(onCard.length, card.count);
+  assert.equal(onCard.reduce((sum, t) => sum - t.amount, 0), card.amount);
+  assert.equal((await list(`kind=card&month=${o.month}&limit=300`)).length, o.cardUsage.cards.reduce((sum, c) => sum + c.count, 0));
+});
+
+// ── 가짜 서버: 변경 ───────────────────────────────────────────────────────
+test("가짜 서버에서 거래의 분류를 바꾸면 거래와 요약에 반영된다", async () => {
+  const b = instant();
+  const target = fixtures.transactions.find((t) => t.category_source === "pending" && t.occurred_at.startsWith(o.month))!;
+  assert.deepEqual(await b.request("PATCH", `/transactions/${target.id}`, { categoryId: "culture.hobby" }), { ok: true });
+  const after = (await b.request("GET", "/overview")) as typeof o;
+  const [changed] = ((await b.request("GET", "/transactions?limit=300")) as DemoFixtures["transactions"]).filter((t) => t.id === target.id);
+  assert.deepEqual([changed.category_id, changed.category, changed.category_group, changed.category_kind, changed.category_source], ["culture.hobby", "취미·문화", "문화·여가", "expense", "user"]);
+  assert.equal(after.pendingCount, o.pendingCount - 1);
+  assert.equal(after.byCategory.find((c) => c.name === "문화·여가")?.amount, -target.amount);
+  assert.equal(after.byCategory.find((c) => c.name === "분류 대기")!.amount, o.byCategory.find((c) => c.name === "분류 대기")!.amount + target.amount);
+  assert.equal(after.byCategory.reduce((sum, c) => sum + c.amount, 0), o.byCategory.reduce((sum, c) => sum + c.amount, 0));
+  assert.match((await rejects(b.request("PATCH", `/transactions/${target.id}`, { categoryId: "nope" }))).message, /분류를 찾을 수 없습니다/);
+  // 받은 가짜 데이터 원본은 그대로다.
+  assert.equal(fixtures.transactions.find((t) => t.id === target.id)!.category_source, "pending");
+});
+
+test("가짜 서버에서 자동 분류를 누르면 남겨 둔 거래가 정해 둔 분류로 바뀐다", async () => {
+  const b = instant();
+  assert.equal(((await b.request("POST", "/jobs/classify")) as { folded: boolean }).folded, false);
+  await new Promise((done) => setTimeout(done, 5));
+  const after = (await b.request("GET", "/overview")) as typeof o;
+  assert.equal(after.pendingCount, 0);
+  assert.ok(!after.byCategory.some((c) => c.name === "분류 대기"));
+  const all = (await b.request("GET", "/transactions?limit=300")) as DemoFixtures["transactions"];
+  for (const [id, categoryId] of Object.entries(fixtures.demo.classify)) {
+    const t = all.find((x) => x.id === id)!;
+    assert.deepEqual([t.category_id, t.category_source], [categoryId, "agent"]);
+  }
+  const [run] = (await b.request("GET", "/runs")) as DemoFixtures["runs"];
+  assert.deepEqual([run.job, run.status, run.summary], ["classify", "completed", `${o.pendingCount}건 분류, 0건 보류`]);
+  await b.request("POST", "/jobs/classify");
+  assert.deepEqual(((await b.request("GET", "/runs")) as DemoFixtures["runs"])[0].summary, "분류할 새 거래가 없습니다.");
+});
+
+test("가짜 서버에서 알림을 읽고, 설정을 바꾸고, 알림 조건과 루틴과 대시보드를 끄고 지울 수 있다", async () => {
+  const b = instant();
+  await b.request("POST", "/notifications/read");
+  assert.equal(((await b.request("GET", "/state")) as DemoFixtures["state"]).unread, 0);
+  assert.ok(((await b.request("GET", "/notifications")) as DemoFixtures["notifications"]).every((n) => n.read === 1));
+
+  const saved = await b.request("PATCH", "/settings", { engine: "codex", codexModel: " gpt ", autoClassify: false, engineFailover: "yes", token: "x" });
+  assert.deepEqual(saved, { ...fixtures.state.settings, engine: "codex", codexModel: "gpt", autoClassify: false });
+  assert.deepEqual(((await b.request("GET", "/state")) as DemoFixtures["state"]).settings, saved);
+
+  const [alert] = fixtures.alerts, [routine] = fixtures.routines, [board] = fixtures.dashboards;
+  await b.request("PATCH", `/alerts/${alert.id}`, { enabled: false });
+  assert.equal(((await b.request("GET", "/alerts")) as DemoFixtures["alerts"])[0].enabled, 0);
+  await b.request("DELETE", `/alerts/${alert.id}`);
+  assert.equal(((await b.request("GET", "/alerts")) as unknown[]).length, fixtures.alerts.length - 1);
+  await b.request("PATCH", `/routines/${routine.id}`, { enabled: false });
+  assert.equal(((await b.request("GET", "/routines")) as DemoFixtures["routines"])[0].enabled, 0);
+  await b.request("DELETE", `/routines/${routine.id}`);
+  assert.deepEqual(await b.request("GET", "/routines"), []);
+  await b.request("DELETE", `/dashboards/${board.id}`);
+  assert.equal(((await b.request("GET", "/dashboards")) as unknown[]).length, fixtures.dashboards.length - 1);
+  assert.equal((await rejects(b.request("GET", `/dashboards/${board.id}`))).message, "대시보드를 찾을 수 없습니다.");
+  assert.equal((await rejects(b.request("PATCH", "/devices/dev_1", { name: "내 폰" }))).message, "없는 기기입니다.");
+});
+
+test("가짜 서버에서 자산을 더하고 고치고 지우면 순자산이 따라 바뀐다", async () => {
+  const b = instant();
+  const home = (await b.request("POST", "/assets", { kind: "real_estate", name: " 전세 보증금 ", value: 250_000_000.4, tenure: "jeonse", memo: "" })) as { id: string; name: string; value: number; tenure: string; memo: null };
+  assert.deepEqual([home.name, home.value, home.tenure, home.memo], ["전세 보증금", 250_000_000, "jeonse", null]);
+  await b.request("POST", "/assets", { kind: "car", name: "아반떼", value: 12_000_000, tenure: "own" });
+  let after = (await b.request("GET", "/overview")) as typeof o;
+  assert.deepEqual(after.assets.map((a) => [a.kind, a.name, a.tenure]), [["car", "아반떼", null], ["real_estate", "전세 보증금", "jeonse"]]);
+  assert.equal(after.property, 262_000_000);
+  assert.equal(after.networth, o.networth + 262_000_000);
+  await b.request("POST", "/assets", { id: home.id, kind: "real_estate", name: "전세 보증금", value: 260_000_000, tenure: "jeonse" });
+  await b.request("DELETE", `/assets/${after.assets[0].id}`);
+  after = (await b.request("GET", "/overview")) as typeof o;
+  assert.deepEqual([after.assets.length, after.property, after.networth], [1, 260_000_000, o.networth + 260_000_000]);
+  assert.equal((await rejects(b.request("POST", "/assets", { kind: "boat", name: "배", value: 1 }))).message, "자산 종류가 올바르지 않습니다.");
+  assert.equal((await rejects(b.request("POST", "/assets", { kind: "car", name: " ", value: 1 }))).message, "자산 이름을 적어 주세요.");
+  assert.equal((await rejects(b.request("POST", "/assets", { kind: "car", name: "차", value: -1 }))).message, "금액은 0 이상의 숫자로 적어 주세요.");
+  assert.equal((await rejects(b.request("DELETE", "/assets/asset_none"))).status, 404);
+});
+
+test("가짜 서버에서 루틴을 지금 돌리면 지난번 결과가 새 알림과 안 읽은 대화로 남는다", async () => {
+  const b = instant();
+  const [routine] = fixtures.routines;
+  const last = fixtures.notifications.find((n) => n.title === routine.title)!;
+  await b.request("POST", "/notifications/read");
+  assert.equal(((await b.request("POST", `/routines/${routine.id}/run`)) as { folded: boolean }).folded, false);
+  await new Promise((done) => setTimeout(done, 5));
+  const state = (await b.request("GET", "/state")) as DemoFixtures["state"];
+  assert.deepEqual([state.unread, state.unreadChats], [1, 1]);
+  const [note] = (await b.request("GET", "/notifications")) as DemoFixtures["notifications"];
+  assert.deepEqual([note.title, note.body, note.read], [routine.title, last.body, 0]);
+  const [chat] = (await b.request("GET", "/sessions")) as { id: string; title: string; unread: number }[];
+  assert.deepEqual([chat.title, chat.unread], [`루틴 · ${routine.title}`, 1]);
+  assert.deepEqual(((await b.request("GET", `/sessions/${chat.id}`)) as { messages: DemoMessage[] }).messages.map((m) => [m.role, textOf(m.parts)]), [["assistant", last.body]]);
+  // 대화를 열면 읽은 것으로 바뀐다.
+  b.subscribe(chat.id, () => {})();
+  assert.equal(((await b.request("GET", "/state")) as DemoFixtures["state"]).unreadChats, 0);
+  assert.equal((await rejects(b.request("POST", "/routines/rtn_none/run"))).message, "없는 루틴입니다.");
+});
+
+test("가짜 서버는 서버가 있어야 하는 일을 같은 안내 문구로 거절한다", async () => {
+  const b = instant();
+  assert.equal(DEMO_UNAVAILABLE, "데모에서는 쓸 수 없어요. 설치하면 내 데이터로 쓸 수 있습니다.");
+  const blocked: [string, string][] = [
+    ["POST", "/collect"], ["PATCH", "/autostart"], ["POST", "/phone/offer"], ["DELETE", "/phone/offer"], ["PATCH", "/phone"], ["POST", "/pair/claim"],
+    ["POST", "/session/leave"], ["POST", "/uploads"], ["POST", "/sessions/chat_1/resume"],
+  ];
+  for (const [method, path] of blocked) {
+    const error = await rejects(b.request(method, path, {}));
+    assert.deepEqual([error.status, error.message], [400, DEMO_UNAVAILABLE], `${method} ${path}`);
+  }
+});
+
+test("화면이 부르는 모든 경로를 가짜 서버가 알고 있다", async () => {
+  const b = instant();
+  const dir = join(ROOT, "web/src");
+  const calls = new Set<string>();
+  for (const file of readdirSync(dir).filter((f) => /\.tsx?$/.test(f))) {
+    const source = readFileSync(join(dir, file), "utf8");
+    // api("/경로", { method, body }) 와 설정 화면의 act("/경로", …) 를 찾는다.
+    for (const m of source.matchAll(/\b(?:api|act)(?:<[^()]*?>)?\(\s*(["`])(\/[^"`]*)\1([^)]*)/g)) {
+      const method = m[3].match(/method:\s*"(\w+)"/)?.[1] ?? (/\bbody\b/.test(m[3]) ? "POST" : "GET");
+      calls.add(`${method} ${m[2].replace(/\$\{[^}]*\}/g, "x").replace(/\?.*$/, "")}`);
+    }
+  }
+  assert.ok(calls.size >= 35, `찾은 호출이 너무 적습니다: ${calls.size}`);
+  for (const expected of ["GET /overview", "GET /sessions/x", "POST /sessions/x/messages", "PATCH /transactions/x", "POST /phone/offer", "DELETE /sessions/x/queue/x"]) assert.ok(calls.has(expected), expected);
+  for (const call of calls) {
+    const [method, path] = call.split(" ");
+    const error = await b.request(method, path, {}).then(() => null, (e: Error) => e);
+    assert.notEqual(error?.message, "없는 경로입니다.", call);
+  }
+});
+
+// ── 준비된 답변 ───────────────────────────────────────────────────────────
+// 답변의 숫자를 여기서 가짜 데이터로 다시 계산해, 글에 적힌 값과 맞는지 본다.
+const past = o.monthly.filter((m) => m.month < o.month).slice(-3);
+const average = (key: "spend" | "income") => Math.round(past.reduce((sum, m) => sum + m[key], 0) / past.length);
+const avgSpend = average("spend"), avgIncome = average("income");
+const homePlan = (price: number, extraSaving = 0) =>
+  simulateHomePurchase({ price, years: 3, currentAssets: o.networth, annualIncome: avgIncome * 12, monthlySaving: avgIncome - avgSpend + extraSaving, existingAnnualDebtPayment: 0 });
+const says = (script: DemoScript, ...amounts: string[]) => { for (const amount of amounts) assert.ok(script.text.includes(amount), `"${script.question}"의 답에 ${amount}이 없습니다.`); };
+
+test("추천 질문마다 준비된 답변이 있고, 같은 뜻으로 물어도 찾는다", () => {
+  const { scripts } = fixtures.demo;
+  assert.equal(SUGGESTIONS.length, 5);
+  assert.deepEqual(scripts.map((s) => s.question), SUGGESTIONS.map(([, text]) => text));
+  for (const s of scripts) {
+    assert.equal(pickScript(scripts, s.question), s);
+    assert.equal(pickScript(scripts, `  ${s.question.replace(/[?.]/g, "")} `), s);
+    assert.ok(s.tools.length >= 2 && s.text.length > 200);
+    // 답하는 말투: 결론 한 줄, 근거 몇 줄, 그리고 가정이나 덧붙임.
+    assert.match(s.text.split("\n")[0], /\*\*.+\*\*.*요\.$/);
+    assert.ok(s.text.split("\n").filter((line) => /^(- |\d\. |\| )/.test(line)).length >= 3);
+    assert.doesNotMatch(s.text, /undefined|NaN|null|\$\{/);
+  }
+  assert.equal(pickScript(scripts, "퇴사하면 얼마나 버텨?")?.id, "runway");
+  assert.equal(pickScript(scripts, "이번 달 소비 분석")?.id, "spending");
+  assert.equal(pickScript(scripts, "아파트 살 수 있을까")?.id, "home");
+  assert.equal(pickScript(scripts, "부업 추천해 줘")?.id, "income");
+  assert.equal(pickScript(scripts, "오늘 날씨 어때?"), null);
+});
+
+test("소비 분석 답변의 숫자는 가짜 데이터와 같다", () => {
+  const s = scriptFor("spending"), f = s.facts;
+  const spent = fixtures.transactions.filter((t) => t.amount < 0 && ["expense", "pending"].includes(t.category_kind));
+  const sum = (list: typeof spent) => list.reduce((total, t) => total - t.amount, 0);
+  const thisMonth = spent.filter((t) => t.occurred_at.startsWith(o.month));
+  const lastDay = fixtures.transactions[0].occurred_at.slice(8, 10);
+  const prevSame = sum(spent.filter((t) => t.occurred_at >= "2026-11-01" && t.occurred_at.slice(0, 10) <= `2026-11-${lastDay}`));
+  const groups = o.byCategory.filter((c) => c.name !== "분류 대기");
+  const waiting = thisMonth.filter((t) => t.category_source === "pending");
+  assert.deepEqual(f, {
+    spend: sum(thisMonth), prevSame, diff: Math.abs(sum(thisMonth) - prevSame), top1: groups[0].amount, top2: groups[1].amount, top3: groups[2].amount,
+    card: o.cardUsage.total, biggest: Math.max(...thisMonth.map((t) => -t.amount)), waitingCount: waiting.length, waiting: sum(waiting),
+    prevTotal: o.monthly.find((m) => m.month === "2026-11")!.spend,
+  });
+  assert.equal(f.spend, o.monthly.at(-1)!.spend);
+  says(s, won(f.spend), won(f.prevSame), won(f.diff), `${groups[0].name} ${won(f.top1)}`, `${groups[1].name} ${won(f.top2)}`, `${groups[2].name} ${won(f.top3)}`, won(f.card), won(f.biggest), `${f.waitingCount}건(${won(f.waiting)})`, won(f.prevTotal));
+});
+
+test("퇴사 답변의 생존 기간은 현금·투자와 평균 소비로 다시 계산한 값과 같다", () => {
+  const s = scriptFor("runway"), f = s.facts;
+  assert.deepEqual([f.cash, f.investments, f.liquid, f.expense], [o.cash, o.investments, o.cash + o.investments, avgSpend]);
+  assert.equal(f.months, simulateRunway({ liquidAssets: f.liquid, monthlyExpense: avgSpend }).months);
+  assert.equal(f.leanMonths, simulateRunway({ liquidAssets: f.liquid, monthlyExpense: avgSpend - f.cut }).months);
+  assert.ok(f.leanMonths > f.months);
+  says(s, `${Math.floor(f.months / 12)}년 ${f.months % 12}개월`, won(f.liquid), won(f.cash), won(f.investments), won(f.expense), wonShort(f.cut), `${Math.floor(f.leanMonths / 12)}년 ${f.leanMonths % 12}개월`);
+});
+
+test("주택 계획 답변의 숫자는 같은 시뮬레이션으로 다시 계산한 값과 같고, 저장되는 목표와 맞는다", () => {
+  const s = scriptFor("home"), f = s.facts;
+  const plan = homePlan(f.price);
+  assert.equal(plan.feasible, false);
+  assert.deepEqual(f, {
+    price: 1_500_000_000, gap: plan.equityGap, maxLoan: plan.maxLoan, equityNeeded: plan.equityNeeded, networth: o.networth, monthlySaving: avgIncome - avgSpend,
+    projected: plan.projectedEquity, required: plan.requiredMonthlySaving, additional: plan.additionalMonthlySavingNeeded, reachable: f.reachable, annualIncome: avgIncome * 12,
+  });
+  // 살 수 있다고 한 집값은 실제로 살 수 있고, 100만원만 올려도 못 산다.
+  assert.equal(homePlan(f.reachable).feasible, true);
+  assert.equal(homePlan(f.reachable + 1_000_000).feasible, false);
+  says(s, wonShort(f.price), wonShort(f.gap), wonShort(f.maxLoan), wonShort(f.equityNeeded), wonShort(f.networth), wonShort(f.monthlySaving), wonShort(f.projected), wonShort(f.required), wonShort(f.reachable), wonShort(f.annualIncome), plan.loanLimitedBy);
+  const { goal } = fixtures.demo;
+  assert.equal(s.effect, "save_goal");
+  assert.deepEqual([goal.target_amount, goal.monthly_saving, goal.target_date, goal.monthsLeft, goal.currentNetworth], [plan.equityNeeded, f.monthlySaving, "2029-12-06", 36, o.networth]);
+  assert.equal(goal.progress, o.networth / plan.equityNeeded);
+  assert.deepEqual(goal.plan.map((step) => step.type), ["save", "invest", "spend", "income", "loan"]);
+});
+
+test("투자 계획 답변의 숫자는 평균 소득·소비와 실제 이체 금액에서 나온다", () => {
+  const s = scriptFor("invest"), f = s.facts;
+  const transfer = (name: string) => -fixtures.transactions.find((t) => t.description === name && t.occurred_at.startsWith("2026-11") && t.amount < 0)!.amount;
+  const pace = (monthly: number) => simulateGoal({ targetAmount: 100_000_000, months: 60, currentAssets: o.investments, monthlySaving: monthly }).monthsAtCurrentPace;
+  const saving = transfer("모으기"), investing = transfer("증권 입금"), surplus = avgIncome - avgSpend, free = surplus - saving - investing;
+  assert.deepEqual(f, {
+    target: 1_000_000, investing, more: 1_000_000 - investing, income: avgIncome, spend: avgSpend, surplus, saving, free, leftover: free - (1_000_000 - investing),
+    investments: o.investments, fastMonths: pace(1_000_000)!, slowMonths: pace(investing)!,
+  });
+  assert.ok(f.leftover >= 0, "남는 돈보다 많이 보내라고 답하면 안 됩니다.");
+  says(s, wonShort(f.target), wonShort(f.investing), won(f.income), won(f.spend), won(f.surplus), wonShort(f.saving), won(f.free), wonShort(f.more), won(f.leftover), won(f.investments),
+    `${Math.floor(f.fastMonths / 12)}년 ${f.fastMonths % 12}개월`, `${Math.floor(f.slowMonths / 12)}년 ${f.slowMonths % 12}개월`);
+});
+
+test("추가 소득 답변의 집값은 주택 계획 답변과 이어지고, 같은 시뮬레이션과 맞는다", () => {
+  const s = scriptFor("income"), f = s.facts, home = scriptFor("home").facts;
+  assert.deepEqual([f.additional, f.reachable], [home.additional, home.reachable]);
+  for (const [extra, price] of [[f.side, f.withSide], [f.side * 2, f.withDouble]]) {
+    assert.equal(homePlan(price, extra).feasible, true);
+    assert.equal(homePlan(price + 1_000_000, extra).feasible, false);
+  }
+  assert.ok(f.reachable < f.withSide && f.withSide < f.withDouble);
+  says(s, wonShort(f.additional), wonShort(f.reachable), `월 ${wonShort(f.side)} | ${wonShort(f.withSide)}`, `월 ${wonShort(f.side * 2)} | ${wonShort(f.withDouble)}`);
+});
+
+// ── 채팅: 준비된 답변을 흘려보낸다 ────────────────────────────────────────
+test("추천 질문을 보내면 실제 서버와 같은 순서로 도구 단계가 먼저 나오고 답이 조금씩 이어진다", async () => {
+  const b = instant();
+  const s = scriptFor("runway");
+  const { events, messages } = await ask(b, s.question);
+  assert.deepEqual(events.map((e) => e.type).filter((type, i, all) => type !== all[i - 1]), ["snapshot", "parts", "done"]);
+  assert.deepEqual(events[0], { type: "snapshot", running: false, parts: [], queue: [], startedAt: null });
+  const steps = events.filter((e) => e.type === "parts").map((e) => e.parts);
+  assert.deepEqual(steps[0], []);
+  // 도구 단계: 하나씩 시작했다가 끝나고, 글은 모든 단계가 끝난 뒤에 온다.
+  assert.deepEqual(steps[1].map((p) => [p.type, p.type === "tool" && p.name, p.type === "tool" && p.status]), [["tool", s.tools[0], "start"]]);
+  assert.deepEqual(steps[2].map((p) => p.type === "tool" && p.status), ["done"]);
+  const firstText = steps.findIndex((parts) => parts.some((p) => p.type === "text"));
+  assert.deepEqual(steps[firstText].filter((p) => p.type === "tool").map((p) => p.type === "tool" && [p.name, p.status]), s.tools.map((name) => [name, "done"]));
+  // 글은 여러 번에 나뉘어 길어지기만 하고, 끝에는 준비된 답 그대로다.
+  const texts = steps.slice(firstText).map(textOf);
+  assert.ok(texts.length > 20);
+  for (let i = 1; i < texts.length; i++) assert.ok(texts[i].startsWith(texts[i - 1]) && texts[i].length > texts[i - 1].length);
+  assert.equal(texts.at(-1), s.text);
+  assert.ok(steps.every((parts) => typeof parts === "object") && events.filter((e) => e.type === "parts").every((e) => typeof e.startedAt === "number"));
+
+  assert.deepEqual(messages.map((m) => m.role), ["user", "assistant"]);
+  assert.equal(textOf(messages[0].parts), s.question);
+  assert.deepEqual(messages[1].parts.map((p) => p.type), [...s.tools.map(() => "tool"), "text"]);
+  assert.equal(textOf(messages[1].parts), s.text);
+  const [session] = (await b.request("GET", "/sessions")) as { title: string; engine: string; unread: number }[];
+  assert.deepEqual([session.title, session.engine, session.unread], [s.question.slice(0, 40), "claude", 0]);
+  const [run] = (await b.request("GET", "/runs")) as DemoFixtures["runs"];
+  assert.deepEqual([run.kind, run.status, run.toolCalls, run.title], ["chat", "completed", s.tools.length, s.question]);
+});
+
+test("움직임 줄이기를 켠 기기에는 답변 글을 한 번에 보낸다", async () => {
+  const s = scriptFor("spending");
+  const { events, messages } = await ask(instant({ streamed: false }), s.question);
+  const texts = events.filter((e) => e.type === "parts").map((e) => textOf(e.parts)).filter(Boolean);
+  assert.deepEqual(texts, [s.text]);
+  assert.equal(textOf(messages[1].parts), s.text);
+});
+
+test("준비되지 않은 질문에는 데모임을 알리고 할 수 있는 질문과 설치를 안내한다", async () => {
+  const { events, messages } = await ask(instant(), "지난주에 커피를 몇 번 마셨어?");
+  assert.deepEqual(messages[1].parts, [{ type: "text", text: fixtures.demo.fallback }]);
+  assert.ok(!events.some((e) => e.type === "parts" && e.parts.some((p) => p.type === "tool")));
+  assert.match(fixtures.demo.fallback, /데모/);
+  assert.match(fixtures.demo.fallback, /설치하면 내 데이터로/);
+  for (const [, question] of SUGGESTIONS) assert.ok(fixtures.demo.fallback.includes(`- ${question}`));
+  assert.ok(fixtures.demo.fallback.length < 400);
+});
+
+test("주택 계획 답변을 받으면 목표가 저장되어 홈에 나타나고, 다시 물어도 하나만 남는다", async () => {
+  const b = instant();
+  const question = scriptFor("home").question;
+  const { events } = await ask(b, question);
+  const changed = events.findIndex((e) => e.type === "data_changed");
+  assert.ok(changed > 0 && events.slice(changed).some((e) => e.type === "parts" && e.parts.some((p) => p.type === "text")), "목표는 답변 글보다 먼저 저장됩니다.");
+  assert.deepEqual(await b.request("GET", "/goals"), [fixtures.demo.goal]);
+  await ask(b, question);
+  assert.equal(((await b.request("GET", "/goals")) as unknown[]).length, 1);
+  // 자산을 더하면 목표의 달성률도 따라 오른다.
+  await b.request("POST", "/assets", { kind: "other", name: "금", value: 10_000_000 });
+  const [goal] = (await b.request("GET", "/goals")) as DemoFixtures["goals"];
+  assert.equal(goal.currentNetworth, o.networth + 10_000_000);
+  assert.ok(goal.progress > fixtures.demo.goal.progress);
+  assert.deepEqual(await b.request("DELETE", `/goals/${goal.id}`), { ok: true });
+  assert.deepEqual(await b.request("GET", "/goals"), []);
+});
+
+test("답하는 중에 보낸 메시지는 줄을 섰다가 이어서 가고, 멈추면 받은 데까지 남기고 중단을 적는다", async () => {
+  // 손으로 풀어 주기 전에는 끝나지 않는 기다림으로 답을 붙잡아 둔다.
+  let release = () => {};
+  const gate = new Promise<void>((open) => { release = open; });
+  const b = createDemoBackend(fixtures, { sleep: () => gate, streamed: () => false });
+  const { id } = (await b.request("POST", "/sessions", { engine: "codex" })) as { id: string };
+  const events: DemoEvent[] = [];
+  let finished = 0;
+  const twice = new Promise<void>((done) => b.subscribe(id, (e) => { events.push(e); if (e.type === "done" && ++finished === 2) done(); }));
+  assert.deepEqual(await b.request("POST", `/sessions/${id}/messages`, { text: scriptFor("runway").question }), { status: "started" });
+  assert.deepEqual(await b.request("POST", `/sessions/${id}/messages`, { text: "그럼 이건?" }), { status: "queued" });
+  assert.deepEqual(await b.request("POST", `/sessions/${id}/messages`, { text: "지울 메시지" }), { status: "queued" });
+  const queued = events.findLast((e) => e.type === "queue")!;
+  assert.deepEqual(queued.type === "queue" && queued.queue.map((q) => [q.text, q.files]), [["그럼 이건?", 0], ["지울 메시지", 0]]);
+  await b.request("DELETE", `/sessions/${id}/queue/${queued.type === "queue" ? queued.queue[1].id : ""}`);
+  assert.equal(((await b.request("GET", `/sessions/${id}`)) as { running: boolean }).running, true);
+  // 다시 붙으면 진행 중인 답과 기다리는 메시지를 이어 받는다.
+  const snapshots: DemoEvent[] = [];
+  b.subscribe(id, (e) => snapshots.push(e))();
+  assert.deepEqual([snapshots[0].type === "snapshot" && snapshots[0].running, snapshots[0].type === "snapshot" && snapshots[0].queue.length], [true, 1]);
+  assert.equal((await rejects(b.request("POST", `/sessions/${id}/messages`, { text: "  " }))).message, "메시지가 비어 있습니다.");
+
+  await b.request("POST", `/sessions/${id}/stop`);
+  release();
+  await twice;
+  const { messages, running } = (await b.request("GET", `/sessions/${id}`)) as { messages: DemoMessage[]; running: boolean };
+  assert.equal(running, false);
+  assert.deepEqual(messages.map((m) => m.role), ["user", "assistant", "user", "assistant"]);
+  assert.deepEqual(messages[1].parts, [{ type: "error", text: "사용자가 중단했습니다." }]);
+  assert.equal(textOf(messages[2].parts), "그럼 이건?");
+  assert.equal(textOf(messages[3].parts), fixtures.demo.fallback);
+  const [second, first] = (await b.request("GET", "/runs")) as DemoFixtures["runs"];
+  assert.deepEqual([first.status, first.errorCode, first.engine, second.status, second.trigger], ["stopped", "stopped", "codex", "completed", "queue"]);
+  await b.request("DELETE", `/sessions/${id}`);
+  assert.deepEqual(await b.request("GET", "/sessions"), []);
+});
+
+// ── 빌드 ──────────────────────────────────────────────────────────────────
+const vite = join(ROOT, "node_modules/vite/bin/vite.js");
+const filesUnder = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? filesUnder(join(dir, f.name)) : [join(dir, f.name)]));
+/** 데모에만 있어야 하는 글: 가짜 데이터의 카드 이름, 준비된 답변, 데모 안내 문구와 저장소 주소. */
+const DEMO_ONLY = ["데모카드", "준비된 질문", "데모에서는 쓸 수 없어요", "설치해서 내 데이터로 쓰기", "github.com/suspicious-avocado", "demo.invalid"];
+
+test("평소 빌드에는 정적 데모의 코드와 가짜 데이터가 들어가지 않는다", { skip: !existsSync(vite) && "vite가 설치되지 않았습니다." }, () => {
+  const out = join(work, "dist");
+  node([vite, "build", "--outDir", out, "--emptyOutDir", "--logLevel", "silent"], { VITE_STATIC_DEMO: undefined, OPEN_TOSS_DEMO_BASE: undefined });
+  const scripts = filesUnder(out).filter((f) => f.endsWith(".js"));
+  assert.deepEqual(scripts.map((f) => f.slice(out.length + 1).replace(/-[\w-]+\.js$/, ".js")).sort(), ["assets/index.js", "sw.js"]);
+  for (const file of scripts) for (const word of DEMO_ONLY) assert.ok(!readFileSync(file, "utf8").includes(word), `${word} → ${file.slice(out.length)}`);
+  assert.match(readFileSync(join(out, "index.html"), "utf8"), /href="\/manifest\.webmanifest"/);
+  assert.equal(JSON.parse(readFileSync(join(out, "manifest.webmanifest"), "utf8")).start_url, "/");
+});
+
+test("정적 데모 빌드는 저장소 이름 아래 주소에서 열리고, 서비스 워커 없이 가짜 데이터를 싣는다", { skip: !existsSync(vite) && "vite가 설치되지 않았습니다." }, () => {
+  const out = join(work, "dist-demo");
+  node([vite, "build", "--outDir", out, "--emptyOutDir", "--logLevel", "silent"], { VITE_STATIC_DEMO: "1", OPEN_TOSS_DEMO_BASE: undefined, OPEN_TOSS_DEMO_FIXTURES: join(work, "fixtures.json") });
+  const html = readFileSync(join(out, "index.html"), "utf8");
+  const manifest = JSON.parse(readFileSync(join(out, "manifest.webmanifest"), "utf8")) as { id: string; start_url: string; scope: string; icons: { src: string }[] };
+  // 화면 파일과 앱 정보 파일이 가리키는 주소는 모두 /open-toss/ 아래에 있고, 그 자리에 파일이 있다.
+  const urls = [...[...html.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => m[1]), ...manifest.icons.map((icon) => icon.src)];
+  assert.ok(urls.length >= 9);
+  for (const url of urls) {
+    assert.ok(url.startsWith("/open-toss/"), url);
+    assert.ok(existsSync(join(out, url.slice("/open-toss/".length))), `${url}에 파일이 없습니다.`);
+  }
+  assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], ["/open-toss/", "/open-toss/", "/open-toss/"]);
+  assert.ok(!existsSync(join(out, "sw.js")));
+  const bundle = filesUnder(out).filter((f) => f.endsWith(".js")).map((f) => readFileSync(f, "utf8")).join("\n");
+  for (const word of DEMO_ONLY) assert.ok(bundle.includes(word), word);
+  assert.ok(bundle.includes(scriptFor("runway").text.split("\n")[0].replaceAll("**", "")) || bundle.includes("지금 퇴사하면 약"));
+  // 서버를 부르는 코드는 남지 않는다 (첨부 파일 보기 링크만 /api를 가리키는데, 데모에는 첨부가 없다).
+  assert.ok(!bundle.includes("EventSource") && !bundle.includes("sw.js") && !/fetch\(`?\/api/.test(bundle));
+});
