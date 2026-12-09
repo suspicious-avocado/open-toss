@@ -12,7 +12,7 @@ import { handleMcp, toolsFor } from "../agent/mcp.ts";
 import type { EngineName } from "../agent/engines.ts";
 import * as jobs from "../agent/jobs.ts";
 import { recentRuns } from "../agent/runs.ts";
-import { collectStatus, onCollected, runIbkCollect } from "../collect/run.ts";
+import { collectStatus, onCollected, refreshCredentialStatus, runIbkCollect } from "../collect/run.ts";
 import { startIbkSchedule } from "../collect/schedule.ts";
 import { seedDemoLedger } from "../demo/seed.ts";
 import { autostartStatus, disableAutostart, enableAutostart } from "./autostart.ts";
@@ -493,6 +493,8 @@ setInterval(() => void syncListeners(), 30_000).unref();
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { try { registry.flush(); } catch { /* 종료 중 */ } process.exit(0); });
 if (DEMO) seedDemoLedger();
 else if (process.env.OPEN_TOSS_COLLECT !== "off") startIbkSchedule();
+// 화면이 처음 상태를 물을 때 "인증서 없음"으로 보이지 않도록 미리 한 번 확인해 둔다.
+void refreshCredentialStatus();
 
 // 지난번에 끊긴 답과 기다리던 메시지를 정리하고, 사용자 없이 도는 작업을 연결한다.
 chat.recover();

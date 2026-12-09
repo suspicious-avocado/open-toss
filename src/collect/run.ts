@@ -1,21 +1,17 @@
 // 기업은행과 현대카드 수집 한 번. 기관마다 로그인은 한 번만 하고, 겹치는 실행은 건너뛴다.
-import { constants, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { z } from "zod";
 import { collectIbkPersonalOpenbank } from "../connectors/ibk-openbank/collect.ts";
-import type { IbkPersonalOpenbankSecrets } from "../connectors/ibk-openbank/types.ts";
 import * as boards from "../core/boards.ts";
 import { DATA_DIR, newId, now, run } from "../core/db.ts";
 import { snapshotNetworth } from "../core/ledger.ts";
 import { collectHyundaiCard } from "./card.ts";
+import { credentialStatus, loadIbkSecrets, openTossHome, type CredentialStatus, type PasswordSource } from "./credentials.ts";
 import { importIbkCollection } from "./import-ibk.ts";
 
 export const COLLECT_INTERVAL_MS = 3 * 60 * 60 * 1000;
-const homeDir = join(homedir(), ".open-toss");
-const certDir = join(homeDir, "ibk-npki");
-const passwordPath = join(homeDir, "ibk-cert.json");
+const homeDir = openTossHome();
 const lockDir = join(homeDir, "ibk-collect.lock");
 const statusPath = join(DATA_DIR, "collect-status.json");
 
@@ -23,15 +19,16 @@ export type CollectState = "idle" | "running" | "ok" | "error";
 export type CollectStatus = {
   state: CollectState;
   configured: boolean;
+  /** 인증서 비밀번호를 읽는 곳. "file"이면 아직 평문 파일(ibk-cert.json)에 있다. */
+  passwordSource: PasswordSource | null;
   startedAt: string | null;
   finishedAt: string | null;
   summary: string | null;
   error: string | null;
   nextAt: string | null;
 };
-type StoredStatus = Omit<CollectStatus, "configured" | "nextAt">;
+type StoredStatus = Omit<CollectStatus, "configured" | "passwordSource" | "nextAt">;
 
-const passwordSchema = z.object({ password: z.string().min(1) }).strict();
 let inflight = false;
 type Collected = { inserted: number; finishedAt: string };
 const collectedHooks: ((done: Collected) => void)[] = [];
@@ -54,9 +51,25 @@ function persist(next: StoredStatus) {
   try { writeFileSync(statusPath, JSON.stringify(next), { mode: 0o600 }); } catch { /* 다음 기록에서 다시 */ }
 }
 
+// 비밀 저장소를 확인하려면 명령을 띄워야 한다. 화면이 상태를 물을 때마다 띄우지 않도록 결과를 잠시 기억한다.
+const CREDENTIAL_TTL_MS = 60_000;
+let credential: CredentialStatus = { configured: false, passwordSource: null };
+let credentialAt = 0;
+let credentialCheck: Promise<CredentialStatus> | null = null;
+
+/** 인증서와 비밀번호가 준비됐는지 지금 다시 확인한다. */
+export function refreshCredentialStatus(): Promise<CredentialStatus> {
+  credentialCheck ??= credentialStatus()
+    .catch((): CredentialStatus => ({ configured: false, passwordSource: null }))
+    .then((next) => { credential = next; credentialAt = Date.now(); return next; })
+    .finally(() => { credentialCheck = null; });
+  return credentialCheck;
+}
+
+/** 마지막으로 확인한 결과. 오래됐으면 뒤에서 다시 확인해 다음 물음에 반영한다. */
 export function ibkConfigured(): boolean {
-  if (process.env.OPEN_TOSS_IBK_SIGN_CERT_DER && process.env.OPEN_TOSS_IBK_SIGN_PRI_KEY && process.env.OPEN_TOSS_IBK_CERT_PASSWORD) return true;
-  return existsSync(join(certDir, "signCert.der")) && existsSync(join(certDir, "signPri.key")) && existsSync(passwordPath);
+  if (Date.now() - credentialAt > CREDENTIAL_TTL_MS) void refreshCredentialStatus();
+  return credential.configured;
 }
 
 export function collectStatus(): CollectStatus {
@@ -67,6 +80,7 @@ export function collectStatus(): CollectStatus {
     ...memory,
     state: inflight ? "running" : memory.state,
     configured,
+    passwordSource: credential.passwordSource,
     nextAt: !configured || scheduled || base == null || Number.isNaN(base) ? null : new Date(base + COLLECT_INTERVAL_MS).toISOString(),
   };
 }
@@ -81,48 +95,12 @@ function publicError(error: unknown): string {
   return message.replace(/\d[\d\s-]{5,}\d/g, "****").slice(0, 300);
 }
 
-async function readPrivate(path: string): Promise<Buffer> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile() || (stat.mode & 0o077) || stat.uid !== process.getuid?.()) {
-      throw new Error("인증서 파일은 소유자만 읽을 수 있어야 합니다.");
-    }
-    return await file.readFile();
-  } finally {
-    await file.close();
-  }
-}
-
-async function loadSecrets(): Promise<IbkPersonalOpenbankSecrets> {
-  const fromEnv = process.env.OPEN_TOSS_IBK_SIGN_CERT_DER || process.env.OPEN_TOSS_IBK_SIGN_PRI_KEY || process.env.OPEN_TOSS_IBK_CERT_PASSWORD;
-  if (fromEnv) {
-    return {
-      OPEN_TOSS_IBK_SIGN_CERT_DER: process.env.OPEN_TOSS_IBK_SIGN_CERT_DER,
-      OPEN_TOSS_IBK_SIGN_PRI_KEY: process.env.OPEN_TOSS_IBK_SIGN_PRI_KEY,
-      OPEN_TOSS_IBK_CERT_PASSWORD: process.env.OPEN_TOSS_IBK_CERT_PASSWORD,
-    };
-  }
-  const [cert, key, passwordFile] = await Promise.all([
-    readPrivate(join(certDir, "signCert.der")),
-    readPrivate(join(certDir, "signPri.key")),
-    readPrivate(passwordPath),
-  ]);
-  let password: string;
-  try { password = passwordSchema.parse(JSON.parse(passwordFile.toString("utf8"))).password; }
-  catch { throw new Error("ibk-cert.json의 내용과 권한을 확인하세요."); }
-  return {
-    OPEN_TOSS_IBK_SIGN_CERT_DER: cert.toString("base64"),
-    OPEN_TOSS_IBK_SIGN_PRI_KEY: key.toString("base64"),
-    OPEN_TOSS_IBK_CERT_PASSWORD: password,
-  };
-}
-
 function alive(pid: number) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
 async function acquireLock(): Promise<boolean> {
+  await mkdir(homeDir, { recursive: true, mode: 0o700 });
   try {
     await mkdir(lockDir);
   } catch (error) {
@@ -161,8 +139,9 @@ export async function runIbkCollect(input: {
       persist(previous);
       return { ...collectStatus(), state: "running" };
     }
-    if (!input.check && !ibkConfigured()) throw new Error("공동인증서 파일을 확인하세요.");
-    const secrets = input.check ? {} : await loadSecrets();
+    // 방금 저장한 비밀번호도 바로 쓰도록, 기억해 둔 결과가 아니라 지금 상태를 본다.
+    if (!input.check && !(await refreshCredentialStatus()).configured) throw new Error("공동인증서 파일과 비밀번호를 확인하세요.");
+    const secrets = input.check ? {} : await loadIbkSecrets();
     const headless = process.env.OPEN_TOSS_IBK_HEADED === "1" ? false : true;
     const result = await collectIbkPersonalOpenbank({
       from: input.from, to: input.to, confirmLockoutRisk: !input.check, dryRun: !!input.check, headless,
