@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#17171c" media="(prefers-color-scheme: dark)" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="open-toss" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="manifest" href="/open-toss/manifest.webmanifest" />
+    <link rel="icon" href="/open-toss/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/open-toss/icons/apple-touch-icon.png" />
+    <title>open-toss</title>
+    <script>
+      // 브라우저의 "설치할 수 있다" 신호는 앱 코드가 뜨기 전에 올 수 있어 여기서 먼저 받아 둔다 (web/src/install.ts가 꺼내 쓴다).
+      window.__otInstall = null;
+      window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); window.__otInstall = e; window.dispatchEvent(new Event("ot:install")); });
+      window.addEventListener("appinstalled", function () { window.__otInstall = null; window.__otInstalled = true; window.dispatchEvent(new Event("ot:install")); });
+    </script>
+    <script>
+      // 저장해 둔 테마를 첫 화면이 그려지기 전에 적용한다.
+      try { var t = localStorage.getItem("ot.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+    </script>
+    <script type="module" crossorigin src="/open-toss/assets/index-BLNly1oC.js"></script>
+    <link rel="stylesheet" crossorigin href="/open-toss/assets/index-DlmikQBC.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
