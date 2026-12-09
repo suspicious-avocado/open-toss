@@ -5,8 +5,10 @@
 //    저장하지는 않으므로 새로 고치면 처음으로 돌아간다.
 //  - 서버가 있어야 하는 일(수집, 폰 연결, 자동 실행, 파일 올리기, 끊긴 답 이어 가기)은 안내 문구로 거절한다.
 //  - 채팅은 준비된 답변을 실제 서버와 같은 이벤트 순서(도구 단계 → 글)로 흘려보낸다.
+//  - 질문 카드는 실제 서버와 같은 규칙(src/core/ask.ts)으로 답을 검사하고 상태를 바꾼다. "질문 카드 보여 줘"라고 적으면 카드를 띄워 볼 수 있다.
 // DOM을 쓰지 않는다. Node에서 그대로 불러 테스트한다(tests/static-demo.test.ts).
 
+import { AskError, asksIn, closeOpenAsks, markAnswered, prepareAnswer, type AskAnswer, type AskPart, type AskQuestion, type AskStatus } from "../../../src/core/ask.ts";
 import { DEMO_UNAVAILABLE } from "./labels.ts";
 
 export { DEMO_UNAVAILABLE };
@@ -128,12 +130,18 @@ export type DemoFixtures = {
     borrowing: { amount: number; candidates: DemoLoanCandidate[] };
     /** 준비되지 않은 질문에 하는 답. */
     fallback: string;
+    /**
+     * 질문 카드 보기. 준비된 답변이 없는 글에 이 낱말 묶음이 들어 있으면, 실제 에이전트가 ask_user를 부를 때처럼 카드를 띄우고 text 한 줄로 답을 끝낸다.
+     * 카드에 답하면 그 답은 여느 메시지처럼 가고, 데모는 준비되지 않은 질문에 하는 답(fallback)으로 답한다.
+     */
+    ask?: { keywords: string[][]; questions: AskQuestion[]; note?: string; text: string };
   };
 };
 
 export type DemoPart =
   | { type: "text"; text: string }
   | { type: "tool"; id: string; name: string; status: "start" | "done" | "error"; label?: string; detail?: string }
+  | AskPart
   | { type: "error"; text: string };
 export type DemoMessage = { id: string; role: "user" | "assistant"; parts: DemoPart[]; created_at: string };
 export type DemoQueueItem = { id: string; text: string; files: number };
@@ -142,6 +150,7 @@ export type DemoEvent =
   | { type: "snapshot"; running: boolean; parts: DemoPart[]; queue: DemoQueueItem[]; startedAt: number | null }
   | { type: "parts"; parts: DemoPart[]; startedAt: number }
   | { type: "queue"; queue: DemoQueueItem[] }
+  | { type: "ask"; askId: string; status: AskStatus; answers?: AskAnswer[] }
   | { type: "data_changed" }
   | { type: "done" };
 
@@ -199,11 +208,14 @@ export function nextRoutineRun(r: Pick<DemoRoutine, "cadence" | "hour" | "weekda
 
 const squeeze = (s: string) => s.toLowerCase().replace(/[\s.,?!~"'“”‘’·]/g, "");
 
+/** 낱말 묶음 가운데 하나라도, 그 묶음의 낱말이 모두 글에 들어 있는지. */
+const mentions = (keywords: string[][], asked: string) => keywords.some((group) => group.every((word) => asked.includes(squeeze(word))));
+
 /** 질문에 맞는 준비된 답변. 추천 질문과 같은 글이 먼저고, 아니면 낱말로 찾는다. 없으면 null. */
 export function pickScript(scripts: DemoScript[], text: string): DemoScript | null {
   const asked = squeeze(text);
   return scripts.find((s) => squeeze(s.question) === asked)
-    ?? scripts.find((s) => s.keywords.some((group) => group.every((word) => asked.includes(squeeze(word)))))
+    ?? scripts.find((s) => mentions(s.keywords, asked))
     ?? null;
 }
 
@@ -277,7 +289,14 @@ export function createDemoBackend(fixtures: DemoFixtures, options: DemoOptions =
   };
   const broadcast = (chat: Chat, e: DemoEvent) => [...chat.listeners].forEach((fn) => fn(clone(e)));
 
-  function send(chat: Chat, text: string, trigger: "user" | "queue") {
+  // 질문 카드: 실제 서버와 같다. 열린 카드는 하나뿐이고, 글로 적어 보내면 닫히며, 상태가 바뀌면 보고 있는 화면에 알린다.
+  const asksOf = (chat: Chat) => asksIn([...chat.messages.flatMap((m) => m.parts), ...(chat.live?.parts ?? [])]);
+  function closeAsks(chat: Chat, to: "replaced" | "dismissed") {
+    for (const ask of closeOpenAsks(asksOf(chat), to)) broadcast(chat, { type: "ask", askId: ask.askId, status: to });
+  }
+
+  function send(chat: Chat, text: string, trigger: "user" | "queue", keepAsk = false) {
+    if (!keepAsk) closeAsks(chat, "dismissed");
     if (chat.live) {
       chat.queue.push({ id: newId("q"), text, files: 0 });
       broadcast(chat, { type: "queue", queue: chat.queue });
@@ -308,15 +327,21 @@ export function createDemoBackend(fixtures: DemoFixtures, options: DemoOptions =
     /** 기다린 뒤 계속해도 되는지. 멈춤을 누르면 기다림을 끊고 false를 준다. */
     const wait = async (ms: number) => { await Promise.race([sleep(ms), live.halted]); return !live.stopped; };
     const script = pickScript(db.demo.scripts, text);
+    // 준비된 답변이 없는 글 가운데 질문 카드를 보여 달라는 글.
+    const asking = !script && db.demo.ask && mentions(db.demo.ask.keywords, squeeze(text)) ? db.demo.ask : null;
     push();
 
     play: {
-      for (const { name, label, detail } of script?.tools ?? []) {
+      for (const { name, label, detail } of script?.tools ?? (asking ? [{ name: "ask_user", label: "물어볼 내용 정리" } as DemoStep] : [])) {
         if (!(await wait(420))) break play;
         const step: DemoPart = { type: "tool", id: newId("tool"), name, status: "start", ...(label ? { label } : {}), ...(detail ? { detail } : {}) };
         live.parts.push(step);
         push();
         if (!(await wait(640))) break play;
+        if (name === "ask_user" && asking) {
+          closeAsks(chat, "replaced");
+          live.parts.push({ type: "ask", askId: newId("ask"), questions: clone(asking.questions), ...(asking.note ? { note: asking.note } : {}), status: "open" });
+        }
         step.status = "done";
         if (name === "save_goal" && script?.effect === "save_goal") {
           if (!db.goals.some((g) => g.id === db.demo.goal.id)) db.goals.push(clone(db.demo.goal));
@@ -326,7 +351,7 @@ export function createDemoBackend(fixtures: DemoFixtures, options: DemoOptions =
         push();
       }
       if (!(await wait(420))) break play;
-      const answer = script?.text ?? db.demo.fallback;
+      const answer = script?.text ?? asking?.text ?? db.demo.fallback;
       const said: DemoPart = { type: "text", text: "" };
       live.parts.push(said);
       if (!streamed()) { said.text = answer; push(); break play; }
@@ -496,6 +521,19 @@ export function createDemoBackend(fixtures: DemoFixtures, options: DemoOptions =
     if (!text) throw new DemoError(400, "메시지가 비어 있습니다.");
     if (Array.isArray(body.attachments) && body.attachments.length) unavailable();
     return send(chatOf(params[0]), text, "user");
+  });
+  // 질문 카드에 답한다. 답은 실제 서버와 같은 규칙으로 검사하고, 질문마다 한 줄로 적어 여느 메시지처럼 보낸다.
+  route("POST", "/sessions/:id/asks/:askId", ({ params, body }) => {
+    const chat = chatOf(params[0]);
+    try {
+      const { ask, answers, text } = prepareAnswer(asksOf(chat), params[1], body.answers);
+      markAnswered(ask, answers);
+      broadcast(chat, { type: "ask", askId: ask.askId, status: "answered", answers });
+      return { ...send(chat, text, "user", true), text, answers };
+    } catch (e) {
+      if (e instanceof AskError) throw new DemoError(e.status, e.message);
+      throw e;
+    }
   });
   route("POST", "/sessions/:id/queue/:qid/now", ({ params }) => {
     const chat = chatOf(params[0]);

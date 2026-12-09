@@ -1,3 +1,7 @@
+import type { AskAnswer, AskPart, AskStatus } from "../../src/core/ask.ts";
+// 질문 카드의 모양과 규칙은 서버와 같은 파일을 쓴다 (src/core/ask.ts, 순수한 규칙만 있다).
+export type { AskAnswer, AskPart, AskQuestion, AskStatus } from "../../src/core/ask.ts";
+
 /** 서버가 거절했거나(status) 서버에 닿지 못했을 때(status 0). */
 export class ApiError extends Error {
   status: number;
@@ -91,6 +95,8 @@ export type Part =
   | { type: "tool"; id: string; name: string; status: "start" | "done" | "error"; input?: unknown; label?: string; detail?: string }
   | { type: "approval"; approvalId: string }
   | { type: "dashboard"; dashboardId: string; title: string }
+  // 에이전트가 띄운 질문 카드. 상태(열림·답함·직접 답함·바뀜)와 답이 함께 온다.
+  | AskPart
   | { type: "note"; text: string }
   | { type: "cut" }
   | { type: "error"; text: string };
@@ -100,6 +106,8 @@ export type StreamEvent =
   | { type: "snapshot"; running: boolean; parts: Part[]; queue?: QueueItem[]; startedAt?: number | null }
   | { type: "parts"; parts: Part[]; startedAt?: number | null }
   | { type: "queue"; queue: QueueItem[] }
+  // 질문 카드의 상태가 바뀌었다. 지금 받고 있는 답 속의 카드든 지난 답 속의 카드든 같은 이벤트로 온다.
+  | { type: "ask"; askId: string; status: AskStatus; answers?: AskAnswer[] }
   | { type: "data_changed" }
   | { type: "done" };
 /** 대화의 실시간 이벤트를 받기 시작한다. 돌려준 함수로 끊는다. */

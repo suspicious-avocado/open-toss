@@ -598,6 +598,64 @@ test("준비되지 않은 질문에는 데모임을 알리고 할 수 있는 질
   assert.ok(fixtures.demo.fallback.length < 400);
 });
 
+test("질문 카드를 보여 달라고 하면 실제 흐름처럼 카드가 뜨고, 카드로 보낸 답은 질문마다 한 줄인 내 메시지로 간다", async () => {
+  const b = instant({ streamed: false });
+  const sample = fixtures.demo.ask ?? assert.fail("가짜 데이터에 질문 카드 보기가 없습니다.");
+  // 금액 입력, 고르기, 숫자 입력, 여러 개 고르기가 하나씩 들어 있다.
+  assert.deepEqual(sample.questions.map((q) => [q.header, q.options.length, q.multiSelect, q.input && q.input.kind, q.input && q.input.unit]), [
+    ["연소득", 0, false, "amount", "만원"], ["고용 형태", 4, false, "text", undefined], ["신용점수", 0, false, "number", "점"], ["담보", 3, true, false, false],
+  ]);
+  const { id } = (await b.request("POST", "/sessions", {})) as { id: string };
+  const events: DemoEvent[] = [];
+  let finished = 0;
+  const waiters: (() => void)[] = [];
+  b.subscribe(id, (e) => { events.push(e); if (e.type === "done") { finished++; waiters.splice(0).forEach((wake) => wake()); } });
+  const turns = async (n: number) => { while (finished < n) await new Promise<void>((wake) => waiters.push(wake)); };
+  const say = (text: string) => b.request("POST", `/sessions/${id}/messages`, { text });
+  const cards = async () => ((await b.request("GET", `/sessions/${id}`)) as { messages: DemoMessage[] }).messages.flatMap((m) => m.parts).filter((p) => p.type === "ask");
+
+  await say("질문 카드 보여 줘");
+  await turns(1);
+  const [first] = await cards();
+  assert.deepEqual([first.status, first.note, first.questions], ["open", sample.note, sample.questions]);
+  const { messages } = (await b.request("GET", `/sessions/${id}`)) as { messages: DemoMessage[] };
+  // 실제 서버와 같은 순서: 진행 표시 → 카드 → 한 줄로 끝내는 말.
+  assert.deepEqual(messages[1].parts.map((p) => (p.type === "tool" ? `${p.name}:${p.label}:${p.status}` : p.type === "text" ? p.text : p.type)), ["ask_user:물어볼 내용 정리:done", "ask", sample.text]);
+  assert.equal(pickScript(fixtures.demo.scripts, "질문 카드 보여 줘"), null);
+
+  // 맞지 않는 답과 없는 카드는 실제 서버와 같은 말로 거절한다.
+  const answer = (askId: string, answers: unknown) => b.request("POST", `/sessions/${id}/asks/${askId}`, { answers });
+  const skip = (index: number) => ({ index, selected: [], skipped: true });
+  assert.deepEqual([(await rejects(answer(first.askId, [skip(0)]))).status, (await rejects(answer(first.askId, [skip(0)]))).message], [400, "\"고용 형태\" 질문의 답이 없습니다. 모르면 '잘 모르겠어요'를 골라 주세요."]);
+  assert.deepEqual([(await rejects(answer("ask_none", []))).status, (await rejects(answer("ask_none", []))).message], [404, "질문을 찾을 수 없습니다."]);
+  assert.equal((await rejects(b.request("POST", "/sessions/chat_none/asks/ask_none", { answers: [] }))).status, 404);
+
+  // 답하면 카드는 답함으로 바뀌고, 답은 내 메시지로 가서 데모의 기본 답이 돌아온다.
+  const text = "연소득: 6,200만원\n고용 형태: 프리랜서·자영업\n신용점수: 잘 모르겠어요\n담보: 청약통장, 집";
+  const answers = [{ index: 0, selected: [], text: "6200" }, { index: 1, selected: ["프리랜서·자영업"] }, skip(2), { index: 3, selected: ["청약통장", "집"] }];
+  assert.deepEqual(await answer(first.askId, [{ index: 0, selected: [], text: "6,200" }, { index: 1, selected: ["프리랜서·자영업"] }, skip(2), { index: 3, selected: ["집", "청약통장"] }]), { status: "started", text, answers });
+  await turns(2);
+  assert.deepEqual(events.filter((e) => e.type === "ask"), [{ type: "ask", askId: first.askId, status: "answered", answers }]);
+  assert.deepEqual((await cards()).map((c) => [c.status, c.answers]), [["answered", answers]]);
+  const after = ((await b.request("GET", `/sessions/${id}`)) as { messages: DemoMessage[] }).messages;
+  assert.deepEqual(after.slice(2).map((m) => [m.role, textOf(m.parts)]), [["user", text], ["assistant", fixtures.demo.fallback]]);
+  assert.deepEqual([(await rejects(answer(first.askId, answers))).status, (await rejects(answer(first.askId, answers))).message], [409, "이미 답한 질문입니다."]);
+
+  // 카드를 두고 글로 적어 보내면 카드는 직접 답함으로 닫힌다.
+  await say("질문카드 다시");
+  await turns(3);
+  const second = (await cards()).at(-1)!;
+  await say("그냥 계산해 줘");
+  assert.equal((await rejects(answer(second.askId, answers))).message, "글로 직접 답하신 뒤라 이 질문은 닫혔습니다.");
+  await turns(4);
+  assert.deepEqual((await cards()).map((c) => c.status), ["answered", "dismissed"]);
+  // 답을 기다리는 카드가 있는데 다시 묻게 되면(줄을 서 있던 글이 또 묻게 한 경우) 앞의 카드는 바뀜으로 닫힌다. 열린 카드는 하나뿐이다.
+  assert.deepEqual([await say("질문 카드 보여 줘"), await say("질문 카드 한 번 더")], [{ status: "started" }, { status: "queued" }]);
+  await turns(6);
+  assert.deepEqual((await cards()).map((c) => c.status), ["answered", "dismissed", "replaced", "open"]);
+  assert.deepEqual(events.filter((e) => e.type === "ask").map((e) => e.type === "ask" && e.status), ["answered", "dismissed", "replaced"]);
+});
+
 test("주택 계획 답변을 받으면 목표가 저장되어 홈에 나타나고, 다시 물어도 하나만 남는다", async () => {
   const b = instant();
   const question = scriptFor("home").question;

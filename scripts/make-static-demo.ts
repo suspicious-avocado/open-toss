@@ -14,6 +14,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { parseAsk } from "../src/core/ask.ts";
 import type { Candidate, planBorrowing } from "../src/core/borrow.ts";
 import type { DemoBoard, DemoCardUsage, DemoFixtures, DemoGoal, DemoOverview, DemoScript, DemoStep, DemoTxn } from "../web/src/static-demo/backend.ts";
 import { won, wonShort } from "../web/src/static-demo/format.ts";
@@ -436,6 +437,25 @@ const fallback = [
   "",
   "설치하면 내 데이터로 무엇이든 물어볼 수 있어요.",
 ].join("\n");
+// 질문 카드 보기: "질문 카드 보여 줘"라고 적으면, 설치한 앱에서 에이전트가 대출 여건을 물을 때와 같은 카드가 나온다.
+// 금액 입력, 고르기, 숫자 입력, 여러 개 고르기를 하나씩 담았다. 질문은 실제 도구와 같은 검사(parseAsk)를 거친다.
+const ask: DemoFixtures["demo"]["ask"] = {
+  keywords: [["질문카드"]],
+  ...parseAsk({
+    note: "설치한 앱에서는 에이전트가 모르는 것을 이렇게 물어요. 데모라서 답은 저장되지 않아요.",
+    questions: [
+      { header: "연소득", question: "세전 연소득이 얼마인가요?", input: { kind: "amount", placeholder: "예: 6,200" } },
+      { header: "고용 형태", question: "지금 어떻게 일하고 계세요?", options: [{ label: "정규직" }, { label: "계약직" }, { label: "프리랜서·자영업" }, { label: "무직" }] },
+      { header: "신용점수", question: "신용점수는 몇 점인가요?", input: { kind: "number", unit: "점", placeholder: "예: 870" } },
+      { header: "담보", question: "담보로 쓸 수 있는 것을 모두 골라 주세요.", multiSelect: true, input: false, options: [
+        { label: "청약통장", description: "넣어 둔 금액 안에서 빌려요" },
+        { label: "보험", description: "해지환급금이 있는 보험" },
+        { label: "집", description: "내 이름으로 된 집" },
+      ] },
+    ],
+  }),
+  text: "위 질문에 답해 주시면 이어서 계산할게요.",
+};
 
 // ── 4. 화면이 부르는 조회 경로를 그대로 모은다 ────────────────────────────
 type State = DemoFixtures["state"];
@@ -480,7 +500,7 @@ const fixtures: DemoFixtures = {
   // 폰 연결과 자동 실행은 이 컴퓨터의 네트워크·설정을 드러내므로 묻지 않고 꺼진 상태로 둔다.
   phone: { access: false, hostPinned: false, tailscale: false, endpoints: [], devices: [], offer: null },
   autostart: { supported: false, enabled: false, managed: false },
-  demo: { classify: held, goal, scripts, profile, borrowing: { amount: NEED, candidates: LOAN_EXAMPLES }, fallback },
+  demo: { classify: held, goal, scripts, profile, borrowing: { amount: NEED, candidates: LOAN_EXAMPLES }, fallback, ask },
 };
 const session = await api<DemoFixtures["session"]>("/session");
 if (session.role !== "owner" || session.mode !== "demo" || state.mode !== "demo") fail("데모 서버가 아닙니다.");
