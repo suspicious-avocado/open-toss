@@ -174,7 +174,7 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size:
 .md th, .md td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .md th { color: var(--ink-3); font-weight: 600; font-size: 12px; }
 .activity { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-3); padding: 7px 0; width: 100%; text-align: left; }
-.activity .spin { width: 14px; height: 14px; border: 2px solid var(--fill-2); border-top-color: var(--brand); border-radius: 50%; animation: spin 0.8s linear infinite; flex-shrink: 0; }
+.activity .spin, .askc .spin { width: 14px; height: 14px; border: 2px solid var(--fill-2); border-top-color: var(--brand); border-radius: 50%; animation: spin 0.8s linear infinite; flex-shrink: 0; }
 .activity .check { color: var(--good); font-weight: 700; width: 14px; text-align: center; flex-shrink: 0; }
 .activity-list { font-size: 12px; color: var(--ink-3); padding: 2px 0 6px 22px; line-height: 1.7; }
 /* 검색어나 읽는 사이트가 붙은 단계는 한 줄에 두고, 넘치면 끝을 줄인다. */
@@ -375,7 +375,7 @@ details summary { transition: color var(--t-fast) var(--ease); }
 /* 움직임 줄이기를 켠 기기: 연출은 모두 끄고, 진행 중임을 알리는 표시만 천천히 남긴다. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
-  .activity .spin { animation-duration: 2.4s !important; animation-iteration-count: infinite !important; }
+  .activity .spin, .askc .spin { animation-duration: 2.4s !important; animation-iteration-count: infinite !important; }
   .skeleton { animation: none !important; }
 }
 
@@ -499,3 +499,57 @@ select.input { padding: 0 12px; font-size: 15px; text-overflow: ellipsis; cursor
 select.input:disabled { opacity: 0.6; }
 /* 주된 버튼은 내용이 길어도 시트 아래쪽에 붙어 있다. */
 .imp-foot { position: sticky; bottom: 0; z-index: 1; background: var(--card); margin: 18px 0 -14px; padding: 10px 0 14px; transition: background-color var(--t) var(--ease); }
+
+/* ── 질문 카드 (Ask.tsx): 에이전트가 물은 것을 눌러 고르거나 직접 적어 답한다 ──
+   카드는 다른 카드처럼 아래에서 떠오른다. 답을 보내면 옅어지며 사라지고, 고른 답의 요약이 그 자리에 떠오른다. */
+.askc { margin: 12px 0; padding: 16px; border-radius: var(--radius); background: var(--fill); animation: rise-in var(--t-slow) var(--ease) backwards; }
+.askc.leaving { animation: fade-out var(--t) var(--ease-in) forwards; pointer-events: none; }
+.askc fieldset { border: 0; margin: 0; padding: 0; min-width: 0; transition: opacity var(--t) var(--ease); }
+.askc fieldset:disabled { opacity: 0.6; }
+.askc-note { font-size: 14px; line-height: 1.5; color: var(--ink-2); margin-bottom: 14px; }
+.askq + .askq { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+.askq-head { display: flex; flex-wrap: wrap; gap: 6px; }
+.askc .tag:not(.blue) { background: var(--fill-2); }
+.askq-text { font-size: 16px; font-weight: 600; line-height: 1.45; margin-top: 8px; }
+.askq-opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.askq-opts.rows { flex-direction: column; }
+.askq-opts, .askq-input { transition: opacity var(--t) var(--ease); }
+/* 모른다고 한 질문은 선택지와 입력 칸을 흐리게 둔다. 다시 누르거나 적으면 돌아온다. */
+.askq.skipped .askq-opts, .askq.skipped .askq-input { opacity: 0.5; }
+/* 선택지: 글이 길면 띄어쓰기에서 줄을 바꾼다 (줄이지 않는다). */
+.askq-opt { min-height: 44px; max-width: 100%; padding: 10px 14px; border-radius: 12px; background: var(--card); color: var(--ink); font-size: 15px; font-weight: 600; line-height: 1.35; text-align: left;
+  display: inline-flex; align-items: center; gap: 10px; box-shadow: inset 0 0 0 1.5px transparent;
+  transition: transform var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
+.askq-opt:active { transform: scale(0.97); }
+.askq-opt[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand-text); box-shadow: inset 0 0 0 1.5px var(--brand); }
+.askq-label { min-width: 0; }
+.askq-label small { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--ink-3); }
+/* 여러 개 고르기와 '잘 모르겠어요'의 체크 칸 */
+.askq-box { width: 20px; height: 20px; border-radius: 6px; flex-shrink: 0; display: grid; place-items: center; background: var(--fill-2); color: var(--brand-ink); font-size: 13px; font-weight: 700; line-height: 1;
+  transition: background-color var(--t-fast) var(--ease); }
+.askq-box.round { border-radius: 50%; }
+.askq-box i { font-style: normal; animation: pop-in var(--t) var(--spring); }
+[aria-pressed="true"] > .askq-box { background: var(--brand); }
+.askq-input { display: flex; align-items: center; gap: 8px; height: 50px; margin-top: 10px; padding: 0 16px; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 1px transparent;
+  transition: box-shadow var(--t-fast) var(--ease), opacity var(--t) var(--ease); }
+.askq-input:focus-within { box-shadow: inset 0 0 0 2px var(--brand); }
+.askq-input input { flex: 1; min-width: 0; height: 100%; border: 0; outline: none; background: none; padding: 0; font-size: 16px; font-variant-numeric: tabular-nums; }
+.askq-input input::placeholder { color: var(--ink-4); }
+.askq-unit { flex-shrink: 0; font-size: 15px; font-weight: 500; color: var(--ink-3); white-space: nowrap; }
+.askq-skip { min-height: 36px; margin-top: 8px; padding: 0 10px 0 2px; border-radius: 9px; display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: var(--ink-3);
+  transition: transform var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.askq-skip:active { transform: scale(0.96); }
+.askq-skip[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
+.askq-skip .askq-box { width: 18px; height: 18px; font-size: 12px; }
+.askc .err { margin-top: 14px; }
+.askc-hint { min-height: 20px; margin: 14px 0 8px; font-size: 13px; line-height: 20px; color: var(--ink-3); text-align: center; }
+.askc .btn .spin { border-color: color-mix(in srgb, var(--brand-ink) 35%, transparent); border-top-color: var(--brand-ink); }
+/* 닫힌 카드: 답한 내용의 요약, 또는 왜 닫혔는지 한 줄 */
+.askc.closed { padding: 12px 16px; }
+.askc-state { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-3); }
+.askc-state .check { color: var(--good); font-weight: 700; }
+.askc-sum { margin: 6px 0 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; font-size: 14px; line-height: 1.5; }
+.askc-sum > div { display: contents; }
+.askc-sum dt { color: var(--ink-3); }
+.askc-sum dd { margin: 0; font-weight: 600; color: var(--ink-2); }
+.askc-asked { list-style: none; margin: 6px 0 0; padding: 0; font-size: 14px; line-height: 1.5; color: var(--ink-3); }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, openEvents, type AppState, type Message, type Part, type QueueItem, type UploadInfo } from "./api.ts";
+import { api, openEvents, type AppState, type AskAnswer, type Message, type Part, type QueueItem, type StreamEvent, type UploadInfo } from "./api.ts";
+import { AskCard, patchAsk } from "./Ask.tsx";
 import { Composer } from "./Composer.tsx";
 import { installOffered, installOrGuide, watchInstall } from "./install.ts";
 import { DEMO_NOTICE } from "./static-demo/labels.ts";
@@ -16,6 +17,7 @@ const TOOL_LABEL: Record<string, string> = {
   save_alert: "알림 만들기", list_alerts: "알림 확인", delete_alert: "알림 삭제",
   save_routine: "루틴 만들기", list_routines: "루틴 확인", delete_routine: "루틴 삭제",
   borrowing_snapshot: "대출 여건 확인", simulate_borrowing: "빌리는 경로 계산", web_search: "웹에서 찾아보는 중", web_read: "페이지 읽는 중",
+  ask_user: "물어볼 내용 정리",
 };
 // http 주소에서는 crypto.randomUUID를 쓸 수 없어 직접 만든다. 같은 메시지를 두 번 받지 않게 하는 번호다.
 const newClientId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -58,6 +60,13 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
     setMessages(s.messages);
   }, []);
 
+  // 질문 카드의 상태가 바뀌면(답함·직접 답함·질문이 바뀜) 그 카드가 어디에 있든 찾아 바꾼다.
+  const applyAsk = useCallback((e: Omit<Extract<StreamEvent, { type: "ask" }>, "type">) => {
+    liveRef.current = patchAsk(liveRef.current, e);
+    setLiveParts((parts) => patchAsk(parts, e));
+    setMessages((list) => list.map((m) => { const parts = patchAsk(m.parts, e); return parts === m.parts ? m : { ...m, parts }; }));
+  }, []);
+
   // 대화의 실시간 이벤트. 실행은 서버에서 계속되므로 다시 접속하면 진행 중인 답을 이어 받는다.
   useEffect(() => {
     setMessages([]); setLiveParts([]); setRunning(false); setError(""); setQueue([]);
@@ -67,6 +76,8 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
       if (e.type === "snapshot") { setRunning(e.running); setLiveParts(e.parts); liveRef.current = e.parts; setQueue(e.queue ?? []); setStartedAt(e.startedAt ?? null); }
       else if (e.type === "parts") { setRunning(true); setLiveParts(e.parts); liveRef.current = e.parts; setStartedAt(e.startedAt ?? null); }
       else if (e.type === "queue") { setQueue(e.queue); void load(sessionId); }
+      // 카드로 보낸 답은 내 말풍선으로 남는다. 다른 화면에서 답했어도 여기에 보이게 대화를 다시 받는다.
+      else if (e.type === "ask") { applyAsk(e); if (e.status === "answered") void load(sessionId); }
       else if (e.type === "data_changed") onDataChanged();
       else if (e.type === "done") {
         // 받던 답을 그 자리에 그대로 두고, 서버에 저장된 내용은 뒤에서 받아 바꿔 끼운다.
@@ -77,7 +88,7 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
         void load(sessionId); onDataChanged(); refreshState();
       }
     });
-  }, [sessionId, load, onDataChanged, refreshState, setSessionId]);
+  }, [sessionId, load, applyAsk, onDataChanged, refreshState, setSessionId]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -107,6 +118,20 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
       setError((e as Error).message);
     }
   }
+
+  // 질문 카드의 답을 보낸다. 서버가 질문마다 한 줄로 적어 여느 메시지처럼 에이전트에게 건넨다.
+  const answer = useCallback(async (askId: string, answers: AskAnswer[]) => {
+    if (!sessionId) return;
+    stick.current = true;
+    try {
+      const res = await api<{ status: string; answers: AskAnswer[] }>(`/sessions/${sessionId}/asks/${askId}`, { body: { answers, engine: activeEngine } });
+      applyAsk({ askId, status: "answered", answers: res.answers });
+      if (res.status === "started") { setRunning(true); setStartedAt(Date.now()); }
+    } finally {
+      // 받지 못했어도 대화를 다시 받는다. 다른 화면에서 이미 답했거나 닫힌 카드면 그 모습으로 바뀐다.
+      void load(sessionId).catch(() => {});
+    }
+  }, [sessionId, activeEngine, applyAsk, load]);
 
   // 다른 탭에서 넘어온 요청은 한 번만 보낸다.
   const sent = useRef(0);
@@ -151,11 +176,11 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
         )}
         {messages.map((m, i) => (
           // 순서대로 쌓이기만 하므로 자리 번호를 열쇠로 쓴다. 서버가 번호를 새로 매겨도 같은 말풍선이 다시 나타나는 것처럼 깜빡이지 않는다.
-          <MessageView key={i} m={m} openBoard={openBoard} live={false}
+          <MessageView key={i} m={m} openBoard={openBoard} live={false} onAnswer={answer}
             onResume={!running && i === messages.length - 1 && sessionId ? () => { setRunning(true); void api(`/sessions/${sessionId}/resume`, { method: "POST" }).catch((e) => { setRunning(false); setError(e.message); }); } : undefined} />
         ))}
         {running && startedAt && <Elapsed since={startedAt} />}
-        {running && <MessageView key={messages.length} m={{ id: "live", role: "assistant", parts: liveParts }} openBoard={openBoard} live />}
+        {running && <MessageView key={messages.length} m={{ id: "live", role: "assistant", parts: liveParts }} openBoard={openBoard} live onAnswer={answer} />}
         {error && <div className="err" style={{ marginTop: 14 }}>{error}</div>}
       </div>
 
@@ -202,7 +227,7 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
   );
 }
 
-function MessageView({ m, openBoard, live, onResume }: { m: Message; openBoard: (id: string) => void; live: boolean; onResume?: () => void }) {
+function MessageView({ m, openBoard, live, onResume, onAnswer }: { m: Message; openBoard: (id: string) => void; live: boolean; onResume?: () => void; onAnswer: (askId: string, answers: AskAnswer[]) => Promise<void> }) {
   if (m.role === "user") {
     const files = m.parts.filter((p): p is Extract<Part, { type: "file" }> => p.type === "file");
     return (
@@ -236,6 +261,8 @@ function MessageView({ m, openBoard, live, onResume }: { m: Message; openBoard: 
         if (g.type === "dashboard") {
           return <button key={i} className="link-card" style={{ margin: "10px 0" }} onClick={() => openBoard(g.dashboardId)}><span className="avatar" style={{ width: 32, height: 32, borderRadius: 10 }}><Icon.chart /></span><span>{g.title}</span><span>열기</span></button>;
         }
+        // 카드는 번호로 알아본다. 답이 끝나 대화 목록으로 옮겨져도 고르던 내용이 그대로 남는다.
+        if (g.type === "ask") return <AskCard key={g.askId} part={g} onAnswer={onAnswer} />;
         if (g.type === "error") return <div key={i} className="err" style={{ margin: "10px 0" }}>{g.text}</div>;
         if (g.type === "note") return <p key={i} className="note-line">{g.text}</p>;
         if (g.type === "cut") {

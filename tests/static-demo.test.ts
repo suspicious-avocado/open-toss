@@ -323,7 +323,7 @@ test("화면이 부르는 모든 경로를 가짜 서버가 알고 있다", asyn
     }
   }
   assert.ok(calls.size >= 35, `찾은 호출이 너무 적습니다: ${calls.size}`);
-  for (const expected of ["GET /overview", "GET /sessions/x", "POST /sessions/x/messages", "PATCH /transactions/x", "POST /phone/offer", "DELETE /sessions/x/queue/x"]) assert.ok(calls.has(expected), expected);
+  for (const expected of ["GET /overview", "GET /sessions/x", "POST /sessions/x/messages", "POST /sessions/x/asks/x", "PATCH /transactions/x", "POST /phone/offer", "DELETE /sessions/x/queue/x"]) assert.ok(calls.has(expected), expected);
   for (const call of calls) {
     const [method, path] = call.split(" ");
     const error = await b.request(method, path, {}).then(() => null, (e: Error) => e);

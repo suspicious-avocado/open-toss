@@ -1,10 +1,11 @@
-// 질문 카드의 순수한 규칙: 질문 검사, 답 다듬기, 에이전트에게 돌려줄 글, 카드 상태 바꾸기.
+// 질문 카드의 순수한 규칙: 질문 검사, 답 다듬기, 에이전트에게 돌려줄 글, 카드 상태 바꾸기, 화면에서 고르고 적는 규칙.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   answerText, answerValue, AskError, asksIn, closeOpenAsks, markAnswered, normalizeAnswers, parseAsk, prepareAnswer, SKIP_LABEL,
   type AskPart, type AskQuestion,
 } from "../src/core/ask.ts";
+import { EMPTY_DRAFT, filled, pick, remaining, tidy, toAnswers, toggleSkip, write, type Draft } from "../web/src/ask-draft.ts";
 
 /** 대출 여건을 물을 때 에이전트가 보낼 법한 질문 묶음. */
 const LOAN_ASK = {
@@ -161,4 +162,75 @@ test("카드 상태: 글로 직접 답하면 닫히고, 다시 물으면 앞의 
   assert.deepEqual(asked.map((a) => [a.askId, a.status]), [["ask_c", "replaced"], ["ask_d", "open"]]);
   // 대화 조각 가운데 질문 카드만 고른다.
   assert.deepEqual(asksIn([{ type: "text" }, asked[1], { type: "tool" }]), [asked[1]]);
+});
+
+// ── 화면에서 고르고 적는 규칙 (web/src/ask-draft.ts) ──────────────────────
+test("카드에서 고르기: 하나만 고르는 질문은 고르기와 직접 적기가 서로를 지우고, 여러 개 고르기는 켜고 끄며 적은 글이 보태진다", () => {
+  const [income, work, score, collateral] = questions;
+  // 하나만 고르기: 다른 것을 누르면 옮겨 가고, 같은 것을 다시 누르면 풀린다.
+  let d = pick(work, EMPTY_DRAFT, "정규직");
+  assert.deepEqual(d, { selected: ["정규직"], text: "", skipped: false });
+  d = pick(work, d, "계약직");
+  assert.deepEqual(d.selected, ["계약직"]);
+  assert.deepEqual(pick(work, d, "계약직").selected, []);
+  // 적기 시작하면 고른 것이 풀리고, 다시 고르면 적은 글이 지워진다.
+  d = write(work, d, "육아휴직 중");
+  assert.deepEqual(d, { selected: [], text: "육아휴직 중", skipped: false });
+  assert.deepEqual(pick(work, d, "무직"), { selected: ["무직"], text: "", skipped: false });
+  // 글을 다 지우면 답하지 않은 것으로 돌아간다.
+  assert.equal(filled(work, write(work, d, "")), false);
+
+  // 여러 개 고르기: 켜고 끈다. 직접 입력이 있는 질문이면 적은 글은 고른 것에 하나 더 보태진다.
+  let m = pick(collateral, pick(collateral, EMPTY_DRAFT, "집"), "청약통장");
+  assert.deepEqual(m.selected, ["집", "청약통장"]);
+  assert.deepEqual(pick(collateral, m, "집").selected, ["청약통장"]);
+  const withText = { ...collateral, input: { kind: "text" as const } };
+  m = write(withText, m, "자동차");
+  assert.deepEqual(m, { selected: ["집", "청약통장"], text: "자동차", skipped: false });
+
+  // '잘 모르겠어요': 고르고 적은 것을 비우고, 고르거나 적으면 풀린다. 다시 누르면 처음으로 돌아간다.
+  const skipped = toggleSkip(m);
+  assert.deepEqual(skipped, { selected: [], text: "", skipped: true });
+  assert.equal(filled(collateral, skipped), true);
+  assert.deepEqual(toggleSkip(skipped), EMPTY_DRAFT);
+  assert.equal(pick(collateral, skipped, "보험").skipped, false);
+  assert.equal(pick(work, skipped, "무직").skipped, false);
+  assert.equal(write(income, skipped, "6200").skipped, false);
+  assert.equal(write(score, skipped, "").skipped, true);
+});
+
+test("카드에서 적기: 금액 칸은 숫자만 남기고, 숫자 칸은 쓰다 만 값을 답으로 치지 않는다", () => {
+  const [income, work, score] = questions;
+  assert.equal(tidy(income, "6,200만원"), "6200");
+  assert.equal(tidy(income, "006200"), "6200");
+  assert.equal(tidy(income, "0"), "0");
+  assert.equal(tidy(income, "-5"), "5");
+  assert.equal(tidy(income, "9".repeat(20)).length, 13);
+  assert.equal(tidy(score, "약 870.5점"), "870.5");
+  assert.equal(tidy(work, "가".repeat(400)).length, 300);
+  assert.equal(filled(income, write(income, EMPTY_DRAFT, "0")), true);
+  for (const half of ["-", "1.", ".5", "1-2"]) assert.equal(filled(score, write(score, EMPTY_DRAFT, half)), false, half);
+  assert.equal(filled(score, write(score, EMPTY_DRAFT, "870")), true);
+  assert.equal(filled(work, write(work, EMPTY_DRAFT, "   ")), false);
+});
+
+test("카드에서 보내기: 모든 질문에 답했을 때만 보낼 수 있고, 보내는 답은 서버의 검사를 그대로 통과한다", () => {
+  const [income, work, score, collateral] = questions;
+  const drafts: Draft[] = questions.map(() => EMPTY_DRAFT);
+  assert.equal(remaining(questions, drafts), 4);
+  drafts[0] = write(income, drafts[0], "6,200");
+  drafts[1] = pick(work, drafts[1], "프리랜서·자영업");
+  assert.equal(remaining(questions, drafts), 2);
+  drafts[2] = toggleSkip(drafts[2]);
+  drafts[3] = pick(collateral, pick(collateral, drafts[3], "집"), "청약통장");
+  assert.equal(remaining(questions, drafts), 0);
+  const sent = toAnswers(questions, drafts);
+  assert.deepEqual(sent, [
+    { index: 0, selected: [], text: "6200" }, { index: 1, selected: ["프리랜서·자영업"] }, { index: 2, selected: [], skipped: true }, { index: 3, selected: ["집", "청약통장"] },
+  ]);
+  assert.equal(answerText(questions, normalizeAnswers(questions, sent)), "연소득: 6,200만원\n고용 형태: 프리랜서·자영업\n신용점수: 잘 모르겠어요\n담보: 청약통장, 집");
+  // 직접 적은 답, 숫자 답도 마찬가지다.
+  drafts[1] = write(work, drafts[1], " 육아휴직 중 ");
+  drafts[2] = write(score, drafts[2], "870");
+  assert.equal(answerText(questions, normalizeAnswers(questions, toAnswers(questions, drafts))), "연소득: 6,200만원\n고용 형태: 육아휴직 중\n신용점수: 870점\n담보: 청약통장, 집");
 });
