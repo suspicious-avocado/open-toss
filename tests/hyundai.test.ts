@@ -111,7 +111,8 @@ test("승인 내역은 카드 잔액을 현금에 넣지 않고 긴 번호를 �
     );
     assert.equal(leaked?.n, 0);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    // Windows는 열려 있는 DB 파일을 지우지 못한다. 임시 폴더라 남아도 된다.
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 });
 

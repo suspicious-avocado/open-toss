@@ -58,7 +58,10 @@ test("계좌 식별자는 끝 4자리만 남긴다", () => {
   assert.throws(() => assertMaskedCollection(collection.accounts), /long numeric identifier/);
 });
 
-test("서명 원문이 CMS에 들어간다", () => {
+// 서명 검증은 openssl 명령에 맡긴다. 명령이 없는 컴퓨터(일부 Windows)에서는 건너뛴다.
+const hasOpenssl = (() => { try { execFileSync("openssl", ["version"], { stdio: "ignore" }); return true; } catch { return false; } })();
+
+test("서명 원문이 CMS에 들어간다", { skip: !hasOpenssl && "openssl 명령이 없습니다" }, () => {
   const directory = mkdtempSync(join(tmpdir(), "open-toss-cms-"));
   try {
     const keyPath = join(directory, "key.pem");
@@ -111,7 +114,8 @@ test("수집 결과는 원장에 한 번만 들어가고 대출 잔액은 현금
     const leaked = get<{ n: number }>("SELECT COUNT(*) AS n FROM txn WHERE description LIKE '%123456%' OR counterparty LIKE '%123456%'");
     assert.equal(leaked?.n, 0);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    // Windows는 열려 있는 DB 파일을 지우지 못한다. 임시 폴더라 남아도 된다.
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 });
 

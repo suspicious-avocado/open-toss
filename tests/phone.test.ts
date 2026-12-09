@@ -81,7 +81,8 @@ test("연결 코드: 한 번 쓰면 사라지고 기기 열쇠로 바뀐다", ()
   // 파일에는 열쇠가 아니라 해시만 남고, 소유자만 읽을 수 있다.
   const saved = readFileSync(file, "utf8");
   assert.ok(!saved.includes(credential.split(".")[1]));
-  assert.equal(statSync(file).mode & 0o777, 0o600);
+  // Windows에는 이 권한 비트가 없다. 파일은 사용자 프로필 아래의 데이터 폴더에 있다.
+  if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.equal("tokenHash" in registry.list()[0], false);
 }));
 

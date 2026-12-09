@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { BlockList, isIPv4 } from "node:net";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
+import { win32 } from "node:path";
 
 export type SourceClass = "loopback" | "tailnet" | "private" | "public";
 
@@ -81,15 +82,22 @@ export function candidateEndpoints(input: { port: number; tailnet: string[]; lan
 // ── tailscale serve 확인 (선택) ───────────────────────────────────────────
 // `tailscale serve`로 이 서버 앞에 HTTPS를 둔 경우에만 그 주소를 알려 준다.
 // 명령이 없거나 실패해도 Tailscale 주소(http)로는 그대로 쓸 수 있다.
-const CLI_PATHS = ["tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"];
+/** tailscale 명령을 찾아볼 자리. PATH에 있으면 그것을 먼저 쓴다. */
+export function tailscaleCliPaths(platform: NodeJS.Platform = process.platform, env: Record<string, string | undefined> = process.env): string[] {
+  if (platform === "win32") return ["tailscale", win32.join(env.ProgramFiles ?? "C:\\Program Files", "Tailscale", "tailscale.exe")];
+  if (platform === "darwin") return ["tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"];
+  return ["tailscale", "/usr/bin/tailscale", "/usr/local/bin/tailscale"];
+}
 
 function runCli(args: string[]): Promise<string | null> {
+  const paths = tailscaleCliPaths();
   const tryAt = (i: number): Promise<string | null> => new Promise((done) => {
-    if (i >= CLI_PATHS.length) return done(null);
-    const bin = CLI_PATHS[i];
-    if (bin.includes("/") && !existsSync(bin)) return done(tryAt(i + 1));
+    if (i >= paths.length) return done(null);
+    const bin = paths[i];
+    if (/[\\/]/.test(bin) && !existsSync(bin)) return done(tryAt(i + 1));
     // macOS 앱에 든 실행 파일은 터미널 밖(자동 실행 등)에서 부르면 창을 띄우려 한다. 명령으로만 쓰겠다고 알려 준다.
-    execFile(bin, args, { timeout: 2500, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, TAILSCALE_BE_CLI: "1" } }, (err, stdout) => {
+    // windowsHide: 창 없이 도는 서버에서 불러도 Windows에 검은 창이 뜨지 않게 한다.
+    execFile(bin, args, { timeout: 2500, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: { ...process.env, TAILSCALE_BE_CLI: "1" } }, (err, stdout) => {
       if (err && (err as NodeJS.ErrnoException).code === "ENOENT") return done(tryAt(i + 1));
       done(err ? null : stdout);
     });

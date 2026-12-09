@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/server/main.ts",
-    "demo": "OPEN_TOSS_DEMO=1 OPEN_TOSS_COLLECT=off OPEN_TOSS_DATA=./data/demo node --disable-warning=ExperimentalWarning src/server/main.ts",
+    "demo": "node --disable-warning=ExperimentalWarning scripts/demo.ts",
     "build": "vite build",
     "dev:web": "vite",
     "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.ts",

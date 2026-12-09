@@ -1,3 +1,4 @@
+import { defaultChromePath } from "../chrome-path.ts";
 import type { HyundaiCardCollectParams, HyundaiCardSecrets } from "./types.ts";
 
 export interface HyundaiCertificate {
@@ -17,7 +18,6 @@ export interface HyundaiCardConfig {
   dryRun: boolean;
 }
 
-const DEFAULT_MAC_CHROME_PATH = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const MAX_RANGE_DAYS = 93;
 
 export function loadHyundaiCardConfig(
@@ -59,13 +59,6 @@ export function resolveHyundaiCardDateRange(
   const days = Math.round((ymdToUtc(endDate).valueOf() - ymdToUtc(startDate).valueOf()) / 86_400_000) + 1;
   if (days > MAX_RANGE_DAYS) throw new Error("현대카드 조회 기간은 93일을 넘길 수 없습니다.");
   return { startDate, endDate };
-}
-
-function defaultChromePath(): string | undefined {
-  const fromEnv = stringParam(process.env.OPEN_TOSS_IBK_CHROME_PATH);
-  if (fromEnv) return fromEnv;
-  if (process.platform === "darwin") return DEFAULT_MAC_CHROME_PATH;
-  return "/usr/bin/chromium";
 }
 
 function kstYmd(date: Date): string {

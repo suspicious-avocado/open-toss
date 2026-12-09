@@ -118,6 +118,22 @@ const SEED_CHILD_SCRIPT = [
   'process.stdout.write(Buffer.concat([d.update(Buffer.from(i.c,"base64")),d.final()]).toString("base64"));'
 ].join("");
 
+// 부모의 NODE_OPTIONS(로더 등)를 물려주지 않도록 환경을 비운다.
+// Windows에서는 SystemRoot가 없으면 Node가 시스템 DLL(난수 등)을 찾지 못해 켜지지 않으므로 그것만 남긴다.
+export function seedChildEnv(
+  platform: NodeJS.Platform = process.platform,
+  env: Record<string, string | undefined> = process.env
+): NodeJS.ProcessEnv {
+  if (platform !== "win32") return {};
+  const kept: NodeJS.ProcessEnv = {};
+  for (const name of ["SystemRoot", "windir"]) {
+    // Windows의 환경 변수 이름은 대소문자를 가리지 않는다.
+    const found = Object.keys(env).find((key) => key.toLowerCase() === name.toLowerCase());
+    if (found && env[found]) kept[name] = env[found];
+  }
+  return kept;
+}
+
 function seedCbcDecryptInChildNode(key: Buffer, iv: Buffer, ciphertext: Buffer): Buffer {
   const output = execFileSync(
     process.execPath,
@@ -129,8 +145,8 @@ function seedCbcDecryptInChildNode(key: Buffer, iv: Buffer, ciphertext: Buffer):
         c: ciphertext.toString("base64")
       }),
       stdio: ["pipe", "pipe", "ignore"],
-      // 부모의 NODE_OPTIONS(로더 등)를 물려주지 않는다.
-      env: {} as NodeJS.ProcessEnv
+      windowsHide: true,
+      env: seedChildEnv()
     }
   );
   return Buffer.from(output.toString("utf8"), "base64");
@@ -161,7 +177,7 @@ function seedCbcDecryptWithOpensslCli(key: Buffer, iv: Buffer, ciphertext: Buffe
         "-out",
         outputPath
       ],
-      { stdio: ["ignore", "ignore", "ignore"] }
+      { stdio: ["ignore", "ignore", "ignore"], windowsHide: true }
     );
     return readFileSync(outputPath);
   } finally {

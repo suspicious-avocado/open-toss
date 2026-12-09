@@ -1,3 +1,4 @@
+import { defaultChromePath } from "../chrome-path.ts";
 import type {
   IbkPersonalOpenbankCollectParams,
   IbkPersonalOpenbankSecrets
@@ -17,7 +18,6 @@ export interface IbkPersonalOpenbankConfig {
   } | null;
 }
 
-const DEFAULT_MAC_CHROME_PATH = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 // IBK 화면은 최근 6개월만 조회할 수 있다. 한 번의 조회는 QUERY_WINDOW_DAYS 일씩 나눠
 // 한 로그인 안에서 차례로 보낸다(조회 결과 한 쪽의 행 수 한도를 넘지 않게).
 const MAX_RANGE_DAYS = 184;
@@ -75,11 +75,6 @@ export function resolveIbkPersonalOpenbankDateRange(
     throw new Error(`IBK collection range must be ${MAX_RANGE_DAYS} days or less.`);
   }
   return { startDate, endDate };
-}
-
-function defaultChromePath(): string | undefined {
-  if (process.platform === "darwin") return DEFAULT_MAC_CHROME_PATH;
-  return process.env.OPEN_TOSS_IBK_CHROME_PATH || "/usr/bin/chromium";
 }
 
 function kstYmd(date: Date): string {
