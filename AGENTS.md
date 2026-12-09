@@ -25,6 +25,7 @@
 - 에이전트 실행(`src/server/chat.ts`, `src/agent/jobs.ts`, `src/agent/runs.ts`)을 바꿀 때는 `tests/agent.test.ts`의 가짜 엔진으로 테스트를 더합니다. 엔진마다 다른 동작은 엔진 이름으로 가르지 말고 `ENGINES` 표에 값을 둡니다. 백그라운드 작업에 도구를 더 열어 줄 때는 README의 안전장치 절도 고칩니다.
 - Windows·macOS·Linux에서 같은 명령으로 돌아야 합니다. npm 스크립트에 셸 문법(`이름=값 명령`)을 쓰지 않고, 운영체제마다 다른 동작은 운영체제를 인자로 받게 만들어 `tests/platform.test.ts`에서 세 운영체제를 모두 확인합니다. 바깥 명령은 `src/core/command.ts`의 실행기로 부릅니다.
 - 비밀 값(인증서 비밀번호 등)은 `src/core/secrets.ts`로만 저장하고 꺼냅니다. 명령 인자, 로그, 오류 글에 싣지 않습니다. 바꿀 때는 `tests/secrets.test.ts`에 테스트를 더하고 README의 ‘인증서 비밀번호’ 절도 고칩니다.
+- 정적 데모(`npm run build:demo`, `web/src/static-demo`, `scripts/make-static-demo.ts`)는 서버 없이 열리는 화면입니다. 화면이 새 `/api` 경로를 부르면 가짜 서버(`backend.ts`)에도 더하고, 추천 질문을 바꾸면 준비된 답변도 고칩니다. 답변의 숫자는 손으로 적지 않고 스크립트에서 계산하며, `tests/static-demo.test.ts`로 확인합니다. 데모용 코드는 `__STATIC_DEMO__` 뒤에 두어 평소 빌드에 들어가지 않게 합니다.
 - 주석과 사용자에게 보이는 글은 한국어로 씁니다.
 
 ## 디자인 원칙

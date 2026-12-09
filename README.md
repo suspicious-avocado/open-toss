@@ -9,6 +9,8 @@
 
 데모 모드의 화면입니다. 금액과 거래는 모두 가짜 데이터입니다.
 
+설치 없이 먼저 보기: <https://suspicious-avocado.github.io/open-toss/> — 가짜 데이터와 준비된 답변으로 동작합니다.
+
 - 서버를 켜 두면 3시간마다 최근 3일을 겹쳐 수집합니다. 로그인은 한 번만 시도하고, 같은 거래는 다시 넣지 않습니다.
 - 채팅으로 묻습니다. "이번 달 소비 분석해 줘", "지금 퇴사하면 몇 년 버텨?", "3년 안에 15억 아파트 사려면?"
 - 송금·주문·가입은 하지 않습니다. 돈은 금융 앱에서 직접 움직입니다.
@@ -284,7 +286,10 @@ npm run typecheck
 npm run smoke     # 데모 서버를 임시 폴더로 켜서 응답을 확인하고 끔
 npm run dev:web   # 웹 앱 개발 서버 (API는 npm start 또는 npm run demo)
 node scripts/make-icons.ts   # 홈 화면 아이콘(PNG) 다시 만들기
+npm run build:demo   # 설치 없이 보는 정적 데모 빌드 (web/dist-demo)
 ```
+
+정적 데모는 서버 없이 열리는 화면입니다. `npm run build:demo`는 임시 폴더에 데모 원장을 채워 가짜 데이터와 준비된 답변(`web/src/static-demo/fixtures.json`, 빌드할 때마다 새로 만들고 저장소에는 넣지 않음)을 만든 뒤, 서버 대신 브라우저 안의 가짜 서버(`web/src/static-demo`)를 묶어 `/open-toss/` 아래 주소로 빌드합니다. `VITE_STATIC_DEMO=1 npx vite preview`로 열어 볼 수 있고, `main`에 올라가면 `.github/workflows/pages.yml`이 GitHub Pages에 올립니다. 준비된 답변의 글과 숫자 계산은 `scripts/make-static-demo.ts`에 있습니다.
 
 화면은 토스 앱의 디자인 언어(색, 카드, 목록, 버튼)를 따르되 토스의 로고·전용 서체·이미지는 쓰지 않습니다. 거래에는 분류에 맞는 그림(식비, 교통, 쇼핑 등)을 붙이고, 아직 분류되지 않은 거래는 적요에 흔한 상호가 있으면 그림만 미리 고릅니다. 화면이 바뀌고, 눌리고, 값이 달라지는 모든 곳에 부드러운 움직임을 넣는 것을 원칙으로 합니다. 디자인 원칙은 `AGENTS.md`에 있습니다.
 
