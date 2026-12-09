@@ -9,7 +9,7 @@ import {
   cooldownUntil, createRun, finishRun, handoffPreamble, reconcileRuns, RESUME_PROMPT, saveProgress, startRun,
   type RunTrigger, type RunUsage, type TranscriptLine,
 } from "../agent/runs.ts";
-import type { UiEvent } from "../agent/tools.ts";
+import { toolStep, webResearch, type UiEvent } from "../agent/tools.ts";
 import { settings } from "./settings.ts";
 import { inlineText, resolveUploads, uploadPath, type Upload } from "./uploads.ts";
 
@@ -17,7 +17,11 @@ export type Part =
   | { type: "text"; text: string }
   /** 사용자가 붙인 파일. 화면은 이름표(사진은 작은 그림)로 보여 준다. */
   | { type: "file"; id: string; name: string; kind: Upload["kind"] }
-  | { type: "tool"; id: string; name: string; status: "start" | "done" | "error"; input?: unknown }
+  /**
+   * label: 진행 표시에 쓸 말을 서버가 정해 준 도구("네이버에서 찾아보는 중" 등). 없으면 화면이 도구 이름으로 고른다.
+   * detail: 그 옆에 보여 줄 짧은 내용 (검색어, 읽는 사이트).
+   */
+  | { type: "tool"; id: string; name: string; status: "start" | "done" | "error"; input?: unknown; label?: string; detail?: string }
   | { type: "approval"; approvalId: string }
   | { type: "dashboard"; dashboardId: string; title: string }
   /** open-toss가 덧붙이는 안내 (엔진 전환 이유 등). 에이전트에게는 보내지 않는다. */
@@ -226,6 +230,8 @@ function startTurn(input: SendInput, trigger: RunTrigger) {
     if (Date.now() - state.savedAt > 2000) { state.savedAt = Date.now(); saveProgress(state.runId, state.parts); }
   };
   const timer = setTimeout(() => { state.timedOut = true; state.abort.abort(); }, TURN_LIMIT_MS);
+  // 웹 조사는 답하는 동안에만 쓸 수 있다. 횟수 제한은 답변마다 새로 세고, 답이 끝나면 브라우저를 닫는다.
+  webResearch.beginRun(session.id);
 
   void (async () => {
     let usage: RunUsage = {};
@@ -255,7 +261,9 @@ function startTurn(input: SendInput, trigger: RunTrigger) {
           } else if (ev.type === "tool") {
             const existing = state.parts.find((p) => p.type === "tool" && p.id === ev.id);
             if (existing && existing.type === "tool") existing.status = ev.status;
-            else if (ev.status === "start") state.parts.push({ type: "tool", id: ev.id, name: ev.name, status: "start", input: ev.input });
+            else if (ev.status === "start") {
+              state.parts.push({ type: "tool", id: ev.id, name: ev.name, status: "start", input: ev.input, ...toolStep(ev.name, ev.input) });
+            }
             push();
           } else if (ev.type === "usage") {
             usage = { turns: ev.turns, inputTokens: ev.inputTokens, outputTokens: ev.outputTokens };
@@ -299,6 +307,7 @@ function startTurn(input: SendInput, trigger: RunTrigger) {
       }
     } finally {
       clearTimeout(timer);
+      void webResearch.endRun(session.id).catch(() => {});
       const aborted = state.abort.signal.aborted;
       // 끝난 시점에 아직 '실행 중'으로 남은 도구는 결과를 받지 못한 것이다.
       for (const p of state.parts) if (p.type === "tool" && p.status === "start") p.status = aborted ? "error" : "done";

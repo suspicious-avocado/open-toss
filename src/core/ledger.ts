@@ -298,3 +298,57 @@ export function financialBaseline() {
     monthlyLoanPayments: loanPayments, profile,
   };
 }
+
+/** 급여로 보이는 입금: 급여로 분류된 입금과, 아직 분류되지 않았지만 적요에 급여·월급·상여가 있는 통장 입금. */
+const salarySql = (beforeMonth: string) => `SELECT month, SUM(amount) AS income FROM v_txn
+WHERE amount > 0 AND account_kind = 'bank' AND month < '${beforeMonth}'
+  AND (category_id = 'income.salary' OR (category_source = 'pending' AND (description LIKE '%급여%' OR description LIKE '%월급%' OR description LIKE '%상여%')))
+GROUP BY month ORDER BY month DESC LIMIT 3`;
+const MORTGAGE_NAME = /주택담보|주담대|모기지|보금자리|디딤돌|아파트담보/;
+const INSURANCE_NAME = /해지환급금|해약환급금|보험/;
+
+/**
+ * 대출 경로 계산에 쓰는 원장 값: 지금의 대출, 급여로 보이는 입금(계산에 쓴 SQL 포함), 담보가 될 수 있는 자산, 사용자가 알려 준 정보.
+ * 원장에 없는 값은 0이 아니라 null로 둔다 (모르는 것과 없는 것을 섞지 않는다).
+ */
+export function borrowingBasis() {
+  const loans = all<{ name: string; institution: string | null; balance: number; rate: number | null; monthly_payment: number | null }>(
+    "SELECT name, institution, balance, rate, monthly_payment FROM loan WHERE balance > 0 ORDER BY balance DESC, name",
+  ).map((l) => ({ name: l.name, institution: l.institution, balance: l.balance, rate: l.rate, monthlyPayment: l.monthly_payment }));
+  const sql = salarySql(today().slice(0, 7));
+  const months = all<{ month: string; income: number }>(sql);
+  const accounts = all<{ name: string; institution: string; kind: string; balance: number }>(
+    "SELECT name, institution, kind, balance FROM account WHERE kind IN ('bank', 'savings') AND balance > 0 ORDER BY balance DESC, name",
+  );
+  const subscription = accounts.filter((a) => a.name.includes("청약"));
+  const deposits = accounts.filter((a) => a.kind === "savings" && !a.name.includes("청약"));
+  const securities = get<{ value: number; n: number }>("SELECT COALESCE(SUM(value), 0) AS value, COUNT(*) AS n FROM holding")!;
+  const assets = listAssets();
+  const homes = assets.filter((a) => a.kind === "real_estate" && a.tenure === "own");
+  const insurance = assets.filter((a) => a.kind === "other" && INSURANCE_NAME.test(`${a.name} ${a.memo ?? ""}`));
+  const mortgages = loans.filter((l) => MORTGAGE_NAME.test(l.name));
+  const total = <T,>(list: T[], pick: (item: T) => number) => (list.length ? list.reduce((sum, item) => sum + pick(item), 0) : null);
+  const profile = Object.fromEntries(all<{ key: string; value: string }>("SELECT key, value FROM profile_fact").map((r) => [r.key, r.value]));
+  return {
+    loans,
+    income: {
+      /** 최근 완결된 달들의 급여 입금 평균 (실수령액). 급여로 보이는 입금이 없으면 null. */
+      monthlyFromDeposits: months.length ? Math.round(months.reduce((sum, m) => sum + m.income, 0) / months.length) : null,
+      months, sql,
+    },
+    collateral: {
+      deposits: deposits.map((a) => ({ name: a.name, institution: a.institution, balance: a.balance })), depositBalance: total(deposits, (a) => a.balance),
+      subscription: subscription.map((a) => ({ name: a.name, institution: a.institution, balance: a.balance })), subscriptionBalance: total(subscription, (a) => a.balance),
+      securitiesValue: securities.n ? securities.value : null,
+      homes: homes.map((a) => ({ name: a.name, value: a.value })), homeValue: total(homes, (a) => a.value),
+      mortgageLoans: mortgages.map((l) => l.name), existingMortgage: homes.length ? (total(mortgages, (l) => l.balance) ?? 0) : null,
+      insurance: insurance.map((a) => ({ name: a.name, value: a.value })), insuranceSurrenderValue: total(insurance, (a) => a.value),
+      /** 전세·월세 보증금. 계산에는 쓰지 않고 참고로만 보여 준다. */
+      leaseDeposits: assets.filter((a) => a.kind === "real_estate" && a.tenure !== "own").map((a) => ({ name: a.name, value: a.value, tenure: a.tenure })),
+    },
+    profile: {
+      credit_score: profile.credit_score ?? null, annual_income: profile.annual_income ?? null,
+      employment_type: profile.employment_type ?? null, housing_status: profile.housing_status ?? null,
+    },
+  };
+}

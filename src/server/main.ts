@@ -8,9 +8,10 @@ import { all, get, run, DATA_DIR } from "../core/db.ts";
 import * as ledger from "../core/ledger.ts";
 import * as boards from "../core/boards.ts";
 import * as assets from "../core/assets.ts";
-import { handleMcp, toolsFor } from "../agent/mcp.ts";
+import { handleMcp, toolsForAudience } from "../agent/mcp.ts";
 import type { EngineName } from "../agent/engines.ts";
 import * as jobs from "../agent/jobs.ts";
+import { webResearch } from "../agent/tools.ts";
 import { recentRuns } from "../agent/runs.ts";
 import { commitImport, previewImport } from "../collect/import-file.ts";
 import { collectStatus, onCollected, refreshCredentialStatus, runIbkCollect } from "../collect/run.ts";
@@ -23,7 +24,7 @@ import { createDeviceRegistry, deviceLabel, formatCode, PairingError, type Devic
 import { dropImport, pruneImports, readImport, stashImport } from "./imports.ts";
 import { candidateEndpoints, classifySource, lanAddresses, tailnetAddresses, tailscaleHttpsUrl, type SourceClass } from "./network.ts";
 import { createLogos } from "./logos.ts";
-import { settings, updateSettings } from "./settings.ts";
+import { publicSettings, settings, settingsPatchFor, updateSettings } from "./settings.ts";
 import { getUpload, MAX_BYTES, pruneUploads, readUpload, saveUpload } from "./uploads.ts";
 
 const DEMO = process.env.OPEN_TOSS_DEMO === "1";
@@ -155,21 +156,14 @@ route("GET", "/api/state", async ({ who }) => {
     mode: DEMO ? "demo" : "live",
     role: who!.role,
     collect: collectStatus(),
-    settings: { engine: s.engine, claudeModel: s.claudeModel, codexModel: s.codexModel, externalMcpWrite: s.externalMcpWrite, engineFailover: s.engineFailover, autoClassify: s.autoClassify },
+    settings: publicSettings(s),
     unreadChats: chat.unreadSessions(),
     // 외부 AI 주소에는 주인 토큰이 들어 있으므로 연결된 기기에는 보여 주지 않는다.
-    externalMcp: who!.role === "owner" ? { path: `/mcp/${s.token}`, toolCount: toolsFor(s.externalMcpWrite ? "full" : "readonly").length } : null,
+    externalMcp: who!.role === "owner" ? { path: `/mcp/${s.token}`, toolCount: toolsForAudience({ kind: "external" }).length } : null,
     unread: get<{ n: number }>("SELECT COUNT(*) AS n FROM notification WHERE read = 0")!.n,
   };
 });
-route("PATCH", "/api/settings", ({ body, who }) => {
-  const patch = {
-    engine: body.engine, claudeModel: body.claudeModel, codexModel: body.codexModel, engineFailover: body.engineFailover, autoClassify: body.autoClassify,
-    externalMcpWrite: who!.role === "owner" ? body.externalMcpWrite : undefined,
-  };
-  const s = updateSettings(patch);
-  return { engine: s.engine, claudeModel: s.claudeModel, codexModel: s.codexModel, externalMcpWrite: s.externalMcpWrite, engineFailover: s.engineFailover, autoClassify: s.autoClassify };
-});
+route("PATCH", "/api/settings", ({ body, who }) => publicSettings(updateSettings(settingsPatchFor(who!.role, body))));
 route("GET", "/api/collect", () => collectStatus());
 route("POST", "/api/collect", () => {
   if (DEMO) throw new HttpError(400, "데모 모드에서는 수집하지 않습니다.");
@@ -340,7 +334,7 @@ route("POST", "/api/notifications/read", () => (run("UPDATE notification SET rea
 route("GET", "/api/sessions", () => chat.listSessions());
 route("POST", "/api/sessions", ({ body }) => ({ id: chat.createSession(body.engine as EngineName | undefined) }));
 route("GET", "/api/sessions/:id", ({ params }) => ({ messages: chat.sessionMessages(params[0]), running: chat.isRunning(params[0]) }));
-route("DELETE", "/api/sessions/:id", ({ params }) => (chat.stop(params[0]), run("DELETE FROM chat_session WHERE id = ?", params[0]), { ok: true }));
+route("DELETE", "/api/sessions/:id", ({ params }) => (chat.stop(params[0]), webResearch.forget(params[0]), run("DELETE FROM chat_session WHERE id = ?", params[0]), { ok: true }));
 route("POST", "/api/sessions/:id/stop", ({ params }) => (chat.stop(params[0]), { ok: true }));
 route("POST", "/api/sessions/:id/messages", ({ params, body }) => {
   const text = String(body.text ?? "").trim();
@@ -415,8 +409,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
   const path = url.pathname;
   try {
-    // MCP: /mcp/<앱 내부 키>/s/<대화 id> (채팅, 전체 도구), /mcp/<앱 내부 키>/r/<실행 id> (백그라운드 작업, 정해 준 도구만),
-    //      /mcp/<접속 토큰> (외부 AI)
+    // MCP: /mcp/<앱 내부 키>/s/<대화 id> (채팅, 전체 도구 + 켜져 있으면 웹 조사), /mcp/<앱 내부 키>/r/<실행 id> (백그라운드 작업, 정해 준 도구만),
+    //      /mcp/<접속 토큰> (외부 AI). 누구에게 어떤 도구를 보여 줄지는 mcp.ts의 toolsForAudience가 정한다.
     const mcp = path.match(/^\/mcp\/([\w-]+)(?:\/(s|r)\/([\w-]+))?$/);
     if (mcp) {
       const [, key, kind, id] = mcp;
@@ -427,13 +421,12 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         // 끝난 작업의 주소는 더 쓸 수 없다.
         const allow = jobs.runScope(id);
         if (!allow) throw new HttpError(401, "끝난 작업의 MCP 주소입니다.");
-        await handleMcp(req, res, body, { sessionId: null, engine: "job", emit: () => {} }, "full", allow);
+        await handleMcp(req, res, body, { sessionId: null, engine: "job", emit: () => {} }, { kind: "job", allow });
         return;
       }
       const sid = internal ? id : null;
       const engine = internal ? (get<{ engine: string }>("SELECT engine FROM chat_session WHERE id = ?", id)?.engine ?? "agent") : "external";
-      await handleMcp(req, res, body, { sessionId: sid, engine, emit: (e) => chat.emitUi(sid, e) },
-        internal || settings().externalMcpWrite ? "full" : "readonly");
+      await handleMcp(req, res, body, { sessionId: sid, engine, emit: (e) => chat.emitUi(sid, e) }, internal ? { kind: "chat", sessionId: id } : { kind: "external" });
       return;
     }
 

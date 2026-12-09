@@ -140,3 +140,22 @@ test("자동 실행 설정: 실행 경로·데이터 폴더를 싣고 데모 표
   // 정상 종료(포트가 이미 쓰이는 경우 등)에는 다시 켜지 않는다.
   assert.ok(plist.includes("<key>SuccessfulExit</key><false/>"));
 });
+
+test("연결된 기기의 설정 권한: 채팅 설정(웹 조사 포함)은 바꿀 수 있고, 외부 AI 쓰기는 주인만 바꾼다", async () => {
+  process.env.OPEN_TOSS_DATA ??= mkdtempSync(join(tmpdir(), "open-toss-phone-settings-"));
+  const { publicSettings, settings, settingsPatchFor, updateSettings, webResearchEnabled, webResearchLocked } = await import("../src/server/settings.ts");
+  assert.equal(settings().webResearch, true); // 기본은 켜짐
+  const body = { webResearch: false, engineFailover: false, externalMcpWrite: true, token: "훔친 토큰", phoneAccess: true };
+  const device = updateSettings(settingsPatchFor("device", body));
+  assert.deepEqual([device.webResearch, device.engineFailover, device.externalMcpWrite, device.phoneAccess], [false, false, false, false]);
+  assert.equal(webResearchEnabled({}), false);
+  const owner = updateSettings(settingsPatchFor("owner", { ...body, webResearch: true }));
+  assert.deepEqual([owner.webResearch, owner.externalMcpWrite, owner.phoneAccess], [true, true, false]);
+  assert.notEqual(owner.token, "훔친 토큰");
+  // 화면에 주는 설정에는 토큰이 없고, 환경 변수로 꺼 둔 상태가 함께 간다.
+  assert.deepEqual(Object.keys(publicSettings()).sort(), ["autoClassify", "claudeModel", "codexModel", "engine", "engineFailover", "externalMcpWrite", "webResearch", "webResearchLocked"]);
+  assert.deepEqual([webResearchEnabled({}), webResearchLocked({})], [true, false]);
+  assert.deepEqual([webResearchEnabled({ OPEN_TOSS_WEB: "off" }), webResearchLocked({ OPEN_TOSS_WEB: "off" })], [false, true]);
+  // 글자가 아닌 값은 무시한다.
+  assert.equal(updateSettings(settingsPatchFor("device", { webResearch: "false" })).webResearch, true);
+});

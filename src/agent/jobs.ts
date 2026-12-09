@@ -31,7 +31,8 @@ type JobSpec = {
   onDone?: (result: JobResult) => void;
 };
 
-const READ_TOOLS = TOOLS.filter((t) => t.readOnly).map((t) => t.name);
+// 루틴이 쓰는 도구: 원장을 바꾸지 않는 조회·시뮬레이션(대출 경로 계산 포함). 웹 조사 도구는 사용자 없이 도는 작업에 열지 않는다.
+export const READ_TOOLS = TOOLS.filter((t) => t.readOnly && !t.web).map((t) => t.name);
 // 실행 중인 작업이 쓸 수 있는 도구. 작업이 끝나면 지워져 그 주소는 더 쓸 수 없다.
 const scopes = new Map<string, string[]>();
 export const runScope = (runId: string) => scopes.get(runId) ?? null;
@@ -136,6 +137,7 @@ const routineInstructions = () => `${systemPrompt()}
 # 지금은 예약 실행입니다
 - 사용자가 미리 맡겨 둔 일을 사용자 없이 하고 있습니다. 질문하지 말고, 확인할 수 있는 데이터로 끝까지 한 뒤 결과만 보고합니다.
 - 조회와 시뮬레이션 도구만 쓸 수 있습니다. 저장·수정은 할 수 없으니, 필요한 변경은 제안으로만 적습니다.
+- 웹 조사 도구(web_search·web_read)는 예약 실행에 없습니다. 금리처럼 웹에서 확인해야 하는 값은 짐작하지 말고, 채팅에서 다시 물어보라고 적습니다.
 - 알림으로 먼저 읽히므로 첫 문장에 가장 중요한 숫자와 결론을 씁니다. 전체는 휴대폰 한두 화면 분량으로 씁니다.`;
 
 /** 루틴 하나를 지금 돌린다. 결과는 알림과 새 대화로 남는다. */

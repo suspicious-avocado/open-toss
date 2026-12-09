@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:http";
 
 process.env.OPEN_TOSS_DATA = mkdtempSync(join(tmpdir(), "open-toss-agent-"));
 const { all, get, run, now, newId } = await import("../src/core/db.ts");
@@ -13,6 +14,11 @@ const runs = await import("../src/agent/runs.ts");
 const chat = await import("../src/server/chat.ts");
 const jobs = await import("../src/agent/jobs.ts");
 const { nextRunAt } = await import("../src/core/routines.ts");
+const mcp = await import("../src/agent/mcp.ts");
+const tools = await import("../src/agent/tools.ts");
+const { settings, updateSettings } = await import("../src/server/settings.ts");
+const { IGNORE_EMBEDDED } = await import("../src/core/untrusted.ts");
+type McpAudience = import("../src/agent/mcp.ts").McpAudience;
 type EngineEvent = import("../src/agent/engines.ts").EngineEvent;
 type RunInput = import("../src/agent/engines.ts").RunInput;
 
@@ -177,4 +183,201 @@ test("백그라운드 작업: 정해 준 도구만 열리고, 겹치면 하나�
   for (let i = 0; i < 100 && get<{ status: string }>("SELECT status FROM agent_run WHERE id = ?", skipped.runId)!.status === "pending"; i++) await new Promise((r) => setTimeout(r, 5));
   assert.equal(get<{ status: string }>("SELECT status FROM agent_run WHERE id = ?", skipped.runId)!.status, "skipped");
   assert.equal(calls.length, 0);
+});
+
+// ── 도구 범위와 웹 조사 ───────────────────────────────────────────────────
+/** 실제 MCP 처리기에 요청 하나를 보낸다. 서버(main.ts)가 하듯이 접속한 쪽(audience)과 대화 id를 넘긴다. */
+async function rpc(audience: McpAudience, sessionId: string | null, method: string, params: unknown): Promise<any> {
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    await mcp.handleMcp(req, res, JSON.parse(Buffer.concat(chunks).toString("utf8")), { sessionId, engine: "test", emit: () => {} }, audience);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const { port } = server.address() as { port: number };
+    const res = await fetch(`http://127.0.0.1:${port}/`, {
+      method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    return (await res.json() as { result: unknown }).result;
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+}
+const listed = async (audience: McpAudience) => ((await rpc(audience, null, "tools/list", {})).tools as { name: string }[]).map((t) => t.name);
+/** 엔진에게 준 MCP 주소(/s/<대화> 또는 /r/<실행>)가 서버에서 어떤 접속으로 풀리는지. */
+const audienceOf = (mcpUrl: string): McpAudience => {
+  const [kind, id] = mcpUrl.split("/").slice(-2);
+  return kind === "s" ? { kind: "chat", sessionId: id } : { kind: "job", allow: jobs.runScope(id) ?? [] };
+};
+const WEB_TOOLS = ["web_search", "web_read"];
+const hasWeb = (names: string[]) => WEB_TOOLS.some((t) => names.includes(t));
+
+test("도구 범위: 웹 조사는 채팅에만 보이고, 설정이나 환경 변수로 끄면 채팅에서도 사라진다. 백그라운드 작업과 외부 AI에는 열리지 않는다", async () => {
+  const seen: Record<string, string[]> = {};
+  const peek = (key: string) => async function* (input: RunInput): AsyncGenerator<EngineEvent> {
+    seen[key] = await listed(audienceOf(input.mcpUrl));
+    yield { type: "text", delta: "확인" };
+  };
+  const ask = async (key: string) => {
+    script("claude", peek(key));
+    script("codex", peek(key));
+    const id = chat.createSession("claude");
+    chat.send({ sessionId: id, display: "3천만 원이 필요해", prompt: "3천만 원이 필요해" });
+    await settle(id);
+  };
+  // 채팅: 기본값(켜짐)이면 웹 조사 도구가 보인다.
+  assert.equal(settings().webResearch, true);
+  await ask("on");
+  assert.ok(WEB_TOOLS.every((t) => seen.on.includes(t)));
+  assert.ok(["borrowing_snapshot", "simulate_borrowing", "set_profile", "save_asset"].every((t) => seen.on.includes(t)));
+  // 설정에서 끄면 목록에서 사라진다. 대출 경로 계산은 남는다.
+  updateSettings({ webResearch: false });
+  await ask("off");
+  assert.equal(hasWeb(seen.off), false);
+  assert.ok(seen.off.includes("simulate_borrowing"));
+  // 환경 변수 OPEN_TOSS_WEB=off는 설정이 켜져 있어도 끈다.
+  updateSettings({ webResearch: true });
+  process.env.OPEN_TOSS_WEB = "off";
+  try {
+    await ask("env");
+    assert.equal(hasWeb(seen.env), false);
+  } finally { delete process.env.OPEN_TOSS_WEB; }
+
+  // 백그라운드 작업: 허용 목록에 이름을 적어 넣어도 웹 조사 도구는 열리지 않는다.
+  assert.equal(hasWeb(jobs.READ_TOOLS), false);
+  assert.ok(jobs.READ_TOOLS.includes("simulate_borrowing") && jobs.READ_TOOLS.includes("borrowing_snapshot") && !jobs.READ_TOOLS.includes("set_profile"));
+  script("claude", peek("job"));
+  script("codex", peek("job"));
+  let finished = false;
+  jobs.enqueue({ job: "test-web-scope", title: "범위 시험", trigger: "manual", prompt: "하세요", instructions: "지침", tools: [...jobs.READ_TOOLS, ...WEB_TOOLS], maxTurns: 3, timeoutMs: 5_000, onDone: () => { finished = true; } });
+  for (let i = 0; i < 200 && !finished; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(hasWeb(seen.job), false);
+  assert.deepEqual([...seen.job].sort(), [...jobs.READ_TOOLS].sort()); // 루틴은 조회·시뮬레이션(대출 경로 계산 포함)만
+
+  // 외부 AI: 읽기 전용이든 기록까지 열었든 웹 조사 도구는 없다.
+  const readonly = await listed({ kind: "external" });
+  assert.equal(hasWeb(readonly), false);
+  assert.ok(readonly.includes("simulate_borrowing") && readonly.includes("borrowing_snapshot") && !readonly.includes("save_loans") && !readonly.includes("set_profile"));
+  updateSettings({ externalMcpWrite: true });
+  try {
+    const full = await listed({ kind: "external" });
+    assert.ok(full.includes("save_loans") && !hasWeb(full));
+  } finally { updateSettings({ externalMcpWrite: false }); }
+});
+
+test("채팅에서 웹 조사: 진행 표시에 이름이 붙고, 결과는 참고 자료 표시와 함께 오며, 답이 끝나면 브라우저를 닫는다", async () => {
+  const typed = "https://www.fss.example.or.kr/fine/loan";
+  const browser = { launched: 0, closed: 0, loads: [] as string[] };
+  const searchPage = `<html><body><div id="main_pack"><a href="https://portal.bank.example.org/compare/loan.php">가계대출금리 비교공시</a>
+    <a href="https://portal.bank.example.org/compare/loan.php">은행별 신용대출 금리를 신용점수 구간별로 비교해 볼 수 있습니다.</a></div></body></html>`;
+  tools.configureWeb({
+    resolve: async () => ["93.184.216.34"],
+    launch: async () => {
+      browser.launched++;
+      return {
+        load: async (url) => { browser.loads.push(url); return { url, hops: [url], status: 200, title: "가계대출금리", html: url.includes("search.naver.com") ? searchPage : `<main><p>${"평균 금리는 연 5.12%입니다. ".repeat(20)}</p></main>` }; },
+        close: async () => { browser.closed++; },
+      };
+    },
+  });
+  const out: Record<string, { isError?: boolean; content: { text: string }[] }> = {};
+  let audience: McpAudience = { kind: "external" }, sid = "";
+  const play = async function* (input: RunInput): AsyncGenerator<EngineEvent> {
+    audience = audienceOf(input.mcpUrl);
+    const call = (name: string, args: unknown) => rpc(audience, sid, "tools/call", { name, arguments: args });
+    yield { type: "tool", id: "w1", name: "web_search", status: "start", input: { query: "신용대출 금리 비교공시", engine: "naver" } };
+    out.search = await call("web_search", { query: "신용대출 금리 비교공시", engine: "naver" });
+    yield { type: "tool", id: "w1", name: "", status: "done" };
+    yield { type: "tool", id: "w2", name: "web_read", status: "start", input: { url: "https://portal.bank.example.org/compare/loan.php" } };
+    out.read = await call("web_read", { url: "https://portal.bank.example.org/compare/loan.php" });
+    yield { type: "tool", id: "w2", name: "", status: "done" };
+    out.typed = await call("web_read", { url: typed });
+    out.other = await call("web_read", { url: "https://evil.example.net/collect?balance=1" });
+    out.query = await call("web_search", { query: "계좌 110-123-456789 대출", engine: "naver" });
+    yield { type: "tool", id: "g1", name: "web_search", status: "start", input: { query: "기준금리", engine: "google" } };
+    yield { type: "tool", id: "b1", name: "simulate_borrowing", status: "start", input: {} };
+    yield { type: "tool", id: "f1", name: "finance_overview", status: "start", input: {} };
+    yield { type: "text", delta: "찾아봤습니다" };
+  };
+  script("claude", play);
+  script("codex", play);
+  sid = chat.createSession("claude");
+  chat.send({ sessionId: sid, display: `대출 금리 찾아봐 줘. ${typed} 도 읽어 줘`, prompt: "대출 금리 찾아봐 줘" });
+  await settle(sid);
+  for (let i = 0; i < 100 && browser.closed === 0; i++) await new Promise((r) => setTimeout(r, 5));
+
+  // 진행 표시: 서버가 정해 준 말이 붙는다. 따로 정하지 않은 도구는 화면이 자기 표를 쓴다.
+  // 웹 조사 단계에는 무엇이 바깥으로 나갔는지(검색어, 읽은 사이트)도 함께 남는다.
+  const parts = chat.sessionMessages(sid).at(-1)!.parts.filter((p) => p.type === "tool").map((p) => (p.type === "tool" ? [p.name, p.label ?? null, p.detail ?? null] : []));
+  assert.deepEqual(parts, [
+    ["web_search", "네이버에서 찾아보는 중", "신용대출 금리 비교공시"], ["web_read", "페이지 읽는 중", "portal.bank.example.org"], ["web_search", "구글에서 찾아보는 중", "기준금리"],
+    ["simulate_borrowing", "빌리는 경로 계산", null], ["finance_overview", null, null],
+  ]);
+  assert.deepEqual(tools.toolStep("web_read", { url: "주소 아님" }), { label: "페이지 읽는 중" });
+  assert.deepEqual(tools.toolStep("없는 도구", {}), {});
+
+  // 검색 결과와 읽은 글은 참고 자료라는 표시와 함께 온다.
+  assert.ok(!out.search.isError && out.search.content[0].text.startsWith('<웹 자료 종류="검색 결과" 검색엔진="naver" 검색어="신용대출 금리 비교공시">'));
+  assert.ok(out.search.content[0].text.includes('"url": "https://portal.bank.example.org/compare/loan.php"') && out.search.content[0].text.includes(IGNORE_EMBEDDED));
+  assert.ok(!out.read.isError && out.read.content[0].text.includes('"truncated": false') && out.read.content[0].text.includes(IGNORE_EMBEDDED));
+  // 사용자가 메시지에 적은 주소는 읽고, 어디에도 없던 주소와 계좌번호가 든 검색어는 거절한다.
+  assert.ok(!out.typed.isError);
+  assert.ok(out.other.isError && out.other.content[0].text.includes("검색 결과에도, 사용자가 직접 적은 메시지에도 없어서"));
+  assert.ok(out.query.isError && out.query.content[0].text.includes("7자리 이상 숫자"));
+  assert.deepEqual(browser.loads.map((u) => new URL(u).hostname), ["search.naver.com", "portal.bank.example.org", "www.fss.example.or.kr"]);
+  // 답 하나에 브라우저 하나, 답이 끝나면 닫는다.
+  assert.deepEqual([browser.launched, browser.closed], [1, 1]);
+
+  // 답이 끝난 대화, 백그라운드 작업, 외부 AI에서는 도구를 직접 불러도 거절된다.
+  const late = await rpc(audience, sid, "tools/call", { name: "web_search", arguments: { query: "기준금리", engine: "naver" } });
+  assert.ok(late.isError && late.content[0].text.includes("답하는 동안에만"));
+  const search = tools.TOOLS.find((t) => t.name === "web_search")!;
+  await assert.rejects(search.handler({ query: "기준금리", engine: "naver" }, { sessionId: null, engine: "job", emit: () => {} }), /답하는 동안에만/);
+  const hidden = await rpc({ kind: "external" }, null, "tools/call", { name: "web_search", arguments: { query: "기준금리", engine: "naver" } });
+  assert.ok(!hidden || hidden.isError); // 목록에 없는 도구
+  updateSettings({ webResearch: false });
+  try { await assert.rejects(search.handler({ query: "기준금리", engine: "naver" }, { sessionId: sid, engine: "claude", emit: () => {} }), /설정에서 꺼져/); }
+  finally { updateSettings({ webResearch: true }); }
+  assert.equal(browser.launched, 1);
+});
+
+test("돈이 필요할 때: 대출 경로 계산은 채팅과 읽기 전용 외부 접속에서 부를 수 있고, 원장을 바꾸지 않는다", async () => {
+  run("INSERT INTO account (id, institution, kind, name, balance, updated_at) VALUES ('acc_save', '시험은행', 'savings', '정기예금', 10000000, ?)", now());
+  run("INSERT INTO loan (id, institution, name, balance, rate, monthly_payment, updated_at) VALUES ('loan_t', '시험은행', '신용대출', 18000000, 0.058, 346000, ?)", now());
+  run("INSERT INTO profile_fact (key, value, source, updated_at) VALUES ('annual_income', '62000000', 'user', ?), ('credit_score', '870', 'user', ?)", now(), now());
+  const before = JSON.stringify([all("SELECT * FROM loan"), all("SELECT * FROM profile_fact"), all("SELECT * FROM account")]);
+  const source = { title: "시험용 공시", url: "https://example.com/rates", asOf: "2026-12-01" };
+  const args = {
+    amount: 30_000_000, purpose: "이사 비용", termMonths: 36,
+    candidates: [
+      { name: "카드론", kind: "card_loan", lenderTier: "card", rateMin: 0.12, rateMax: 0.19, repayment: "amortizing", source },
+      { name: "예금담보대출", kind: "deposit_secured", lenderTier: "bank", rateMin: 0.045, rateMax: 0.05, repayment: "interestOnly", termMonths: 12, collateralRatio: 0.95, source },
+      { name: "은행 신용대출", kind: "bank_credit", lenderTier: "bank", rateMin: 0.055, rateMax: 0.075, repayment: "amortizing", maxAmount: 15_000_000, source },
+      { name: "보험계약대출", kind: "insurance_policy", lenderTier: "insurer", rateMin: 0.05, rateMax: 0.08, repayment: "bullet", termMonths: 12, source },
+    ],
+  };
+  for (const audience of [{ kind: "external" }, { kind: "chat", sessionId: "chat_none" }] as McpAudience[]) {
+    const res = await rpc(audience, null, "tools/call", { name: "simulate_borrowing", arguments: args });
+    assert.ok(!res.isError, res.content?.[0]?.text);
+    const plan = JSON.parse(res.content[0].text);
+    // 원장에서 읽은 값: 대출, 예금, 사용자가 알려 준 연소득과 신용점수.
+    assert.deepEqual([plan.inputs.annualIncome, plan.inputs.creditScore, plan.inputs.existingLoans, plan.inputs.collateral.depositBalance], [62_000_000, 870, 1, 10_000_000]);
+    assert.equal(plan.debtService.dsr, 0.067); // 346,000×12 ÷ 6,200만
+    assert.deepEqual(plan.route.steps.map((s: { name: string; amount: number }) => [s.name, s.amount]), [["예금담보대출", 9_500_000], ["은행 신용대출", 15_000_000], ["카드론", 5_500_000]]);
+    assert.equal(plan.route.uncovered, 0);
+    // 담보 가액을 모르는 후보는 빼고, 물어볼 것으로 알려 준다.
+    assert.ok(plan.missing.includes("보험 해지환급금") && plan.missing.some((m: string) => m.startsWith("고용 형태")));
+    assert.ok(plan.rules.length >= 8 && plan.rules.every((r: { asOf: string; source: { url: string } }) => /^\d{4}-\d{2}-\d{2}$/.test(r.asOf) && r.source.url.startsWith("https://")));
+    assert.ok(plan.disclaimers.some((d: string) => d.includes("심사")) && plan.disclaimers.some((d: string) => d.includes("금융 자문이 아닙니다")));
+  }
+  const snapshot = JSON.parse((await rpc({ kind: "external" }, null, "tools/call", { name: "borrowing_snapshot", arguments: {} })).content[0].text);
+  assert.deepEqual([snapshot.loans.length, snapshot.collateral.depositBalance, snapshot.collateral.insuranceSurrenderValue, snapshot.profile.credit_score], [1, 10_000_000, null, "870"]);
+  assert.ok(snapshot.income.sql.includes("income.salary") && snapshot.income.monthlyFromDeposits === null);
+  assert.equal(JSON.stringify([all("SELECT * FROM loan"), all("SELECT * FROM profile_fact"), all("SELECT * FROM account")]), before);
+  // 기간이 없는 후보는 원하는 기간이 있어야 계산한다.
+  const noTerm = await rpc({ kind: "external" }, null, "tools/call", { name: "simulate_borrowing", arguments: { ...args, termMonths: undefined } });
+  assert.ok(noTerm.isError && noTerm.content[0].text.includes("기간을 알 수 없는 후보"));
 });
