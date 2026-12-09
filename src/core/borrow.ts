@@ -96,7 +96,7 @@ export function repaymentOf(principal: number, annualRate: number, termMonths: n
 }
 
 /** DSR에 잡히는 연간 원리금 (대출 1원당). 원리금균등은 실제 납입액, 그 밖에는 원금을 정해진 기간에 나눠 갚는다고 본다. */
-function dsrAnnualPerWon(c: Pick<Candidate, "kind" | "termMonths" | "repayment">, rate: number): number {
+export function dsrAnnualPerWon(c: Pick<Candidate, "kind" | "termMonths" | "repayment">, rate: number): number {
   if (c.repayment === "amortizing") return loanPayment(1, rate, c.termMonths / 12) * Math.min(12, c.termMonths);
   const years = LOAN_KINDS[c.kind].creditType ? LOAN_RULES.dsrCreditMaturityYears.value : Math.max(1, c.termMonths / 12);
   return 1 / years + rate;
@@ -169,7 +169,8 @@ type Context = {
   collateral: Collateral; ratios: CollateralRatios; homeInRegulatedArea?: boolean; collateralUsed: Partial<Record<CollateralKey, number>>;
 };
 
-function problemsOf(c: Candidate): { problems: string[]; overLegal: boolean } {
+/** 후보의 입력값이 계산할 수 있는 꼴인지 본다. 주택 자금 계획(home-financing.ts)도 같은 확인을 쓴다. */
+export function problemsOf(c: Candidate): { problems: string[]; overLegal: boolean } {
   const problems: string[] = [];
   const legal = LOAN_RULES.maxLegalRate.value;
   if (!LOAN_KINDS[c.kind]) problems.push("대출 종류(kind)가 올바르지 않습니다.");
