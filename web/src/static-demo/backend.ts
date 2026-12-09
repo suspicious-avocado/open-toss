@@ -498,6 +498,10 @@ export function createDemoBackend(fixtures: DemoFixtures, options: DemoOptions =
   route("POST", "/sessions/:id/resume", unavailable);
   route("GET", "/uploads/:id", () => { throw new DemoError(404, "없는 파일입니다."); });
   route("POST", "/uploads", unavailable);
+  // 거래 파일 가져오기는 서버가 파일을 읽어야 해서 데모에서는 할 수 없다.
+  route("POST", "/import/preview", unavailable);
+  route("POST", "/import/remap", unavailable);
+  route("POST", "/import/commit", unavailable);
 
   // 에이전트 활동
   route("GET", "/runs", () => db.runs.slice(0, 40));

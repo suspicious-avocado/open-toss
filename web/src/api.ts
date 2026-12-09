@@ -71,6 +71,7 @@ export type ImportResult = {
 export const IMPORT_MAX_BYTES = 10 * 1024 * 1024;
 /** 거래 파일을 올려, 무엇을 어떻게 읽었는지 돌려받는다. 원장에는 아직 넣지 않는다. */
 export async function previewImportFile(file: File): Promise<ImportPreview> {
+  if (__STATIC_DEMO__) return demoRequest<ImportPreview>("POST", "/import/preview");
   if (file.size > IMPORT_MAX_BYTES) throw new ApiError(413, "파일이 너무 큽니다. 10MB까지 가져올 수 있어요. 기간을 나눠서 내려받아 주세요.");
   let res: Response;
   try {
