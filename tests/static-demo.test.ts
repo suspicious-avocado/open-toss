@@ -25,6 +25,11 @@ function generate(name: string): string {
 const raw = generate("fixtures.json");
 const fixtures = JSON.parse(raw) as DemoFixtures;
 const o = fixtures.overview;
+const { profile } = fixtures.demo;
+/** 원장의 대출: 잔액, 금리, 월 상환액. */
+const loans = o.loans as { name: string; balance: number; rate: number | null; monthly_payment: number | null }[];
+/** 지금 갚고 있는 대출의 월 상환액. */
+const loanPay = loans.reduce((sum, l) => sum + (l.monthly_payment ?? 0), 0);
 
 /** 기다림 없이 도는 가짜 서버. */
 const instant = (options: { streamed?: boolean } = {}) => createDemoBackend(fixtures, { sleep: async () => {}, streamed: () => options.streamed ?? true });
@@ -49,6 +54,10 @@ test("가짜 데이터에는 화면이 처음 그리는 데 필요한 것이 모
   assert.equal(fixtures.today, "2026-12-06");
   assert.equal(o.month, "2026-12");
   assert.ok(o.accounts.length >= 6 && o.holdings.length >= 3);
+  // "돈이 필요할 때"를 보여 줄 대출 하나와 직접 적은 자산(보험 해지환급금) 하나가 들어 있다.
+  assert.deepEqual(loans.map((l) => [l.name, l.balance > 0, (l.monthly_payment ?? 0) > 0]), [["직장인 신용대출", true, true]]);
+  assert.deepEqual(o.assets.map((a) => [a.kind, a.name]), [["other", "보험 해지환급금"]]);
+  assert.ok(profile.creditScore > 0 && profile.annualIncome > 0 && profile.employmentType && profile.housingStatus);
   assert.equal(fixtures.transactions.length, o.txnCount);
   assert.ok(fixtures.categories.some((c) => c.id === "food.delivery"));
   assert.deepEqual(Object.keys(fixtures.cards), o.monthly.map((m) => m.month));
@@ -104,6 +113,13 @@ test("가짜 데이터의 요약 값은 거래 목록에서 다시 계산한 값
     const spent = fixtures.transactions.filter((t) => t.account_kind === "card" && t.occurred_at.startsWith(month)).reduce((sum, t) => sum - t.amount, 0);
     assert.equal(usage.total, spent, `${month} 카드값`);
   }
+  // 순자산 = 현금 + 투자 + 직접 적은 자산 - 대출. 각 값은 계좌·보유종목·자산·대출 목록에서 다시 더한 것과 같다.
+  const balance = (...kinds: string[]) => o.accounts.filter((a) => kinds.includes(a.kind)).reduce((sum, a) => sum + a.balance, 0);
+  const held = (o.holdings as { value: number }[]).reduce((sum, h) => sum + h.value, 0);
+  assert.deepEqual([o.cash, o.investments, o.property, o.liabilities],
+    [balance("bank", "savings"), held + balance("securities"), o.assets.reduce((sum, a) => sum + a.value, 0), loans.reduce((sum, l) => sum + l.balance, 0)]);
+  assert.ok(o.property > 0 && o.liabilities > 0);
+  assert.equal(o.networth, o.cash + o.investments + o.property - o.liabilities);
   const sorted = [...fixtures.transactions].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
   assert.deepEqual(fixtures.transactions.map((t) => t.occurred_at), sorted.map((t) => t.occurred_at));
 });
@@ -228,13 +244,21 @@ test("가짜 서버에서 자산을 더하고 고치고 지우면 순자산이 �
   assert.deepEqual([home.name, home.value, home.tenure, home.memo], ["전세 보증금", 250_000_000, "jeonse", null]);
   await b.request("POST", "/assets", { kind: "car", name: "아반떼", value: 12_000_000, tenure: "own" });
   let after = (await b.request("GET", "/overview")) as typeof o;
-  assert.deepEqual(after.assets.map((a) => [a.kind, a.name, a.tenure]), [["car", "아반떼", null], ["real_estate", "전세 보증금", "jeonse"]]);
-  assert.equal(after.property, 262_000_000);
+  // 처음부터 있던 자산(보험 해지환급금)은 그대로 남고, 더한 것이 종류 순서대로 끼어든다.
+  const seeded = o.assets.map((a) => [a.kind, a.name, a.tenure]);
+  assert.equal(seeded.length, 1);
+  assert.deepEqual(after.assets.map((a) => [a.kind, a.name, a.tenure]), [["car", "아반떼", null], ...seeded, ["real_estate", "전세 보증금", "jeonse"]]);
+  assert.equal(after.property, o.property + 262_000_000);
   assert.equal(after.networth, o.networth + 262_000_000);
+  assert.equal(after.networth, after.cash + after.investments + after.property - after.liabilities);
   await b.request("POST", "/assets", { id: home.id, kind: "real_estate", name: "전세 보증금", value: 260_000_000, tenure: "jeonse" });
   await b.request("DELETE", `/assets/${after.assets[0].id}`);
   after = (await b.request("GET", "/overview")) as typeof o;
-  assert.deepEqual([after.assets.length, after.property, after.networth], [1, 260_000_000, o.networth + 260_000_000]);
+  assert.deepEqual([after.assets.length, after.property, after.networth], [o.assets.length + 1, o.property + 260_000_000, o.networth + 260_000_000]);
+  // 처음부터 있던 자산을 지우면 그만큼 순자산이 준다.
+  await b.request("DELETE", `/assets/${o.assets[0].id}`);
+  after = (await b.request("GET", "/overview")) as typeof o;
+  assert.deepEqual([after.property, after.networth], [260_000_000, o.networth - o.property + 260_000_000]);
   assert.equal((await rejects(b.request("POST", "/assets", { kind: "boat", name: "배", value: 1 }))).message, "자산 종류가 올바르지 않습니다.");
   assert.equal((await rejects(b.request("POST", "/assets", { kind: "car", name: " ", value: 1 }))).message, "자산 이름을 적어 주세요.");
   assert.equal((await rejects(b.request("POST", "/assets", { kind: "car", name: "차", value: -1 }))).message, "금액은 0 이상의 숫자로 적어 주세요.");
@@ -300,8 +324,10 @@ test("화면이 부르는 모든 경로를 가짜 서버가 알고 있다", asyn
 const past = o.monthly.filter((m) => m.month < o.month).slice(-3);
 const average = (key: "spend" | "income") => Math.round(past.reduce((sum, m) => sum + m[key], 0) / past.length);
 const avgSpend = average("spend"), avgIncome = average("income");
+// 시뮬레이션 도구가 원장에서 읽는 기본값과 같은 규칙: 연소득은 사용자가 알려 준 값, 모을 돈은 남는 돈에서 대출 상환액을 뺀 것, 갚고 있는 대출은 DSR에 넣는다.
 const homePlan = (price: number, extraSaving = 0) =>
-  simulateHomePurchase({ price, years: 3, currentAssets: o.networth, annualIncome: avgIncome * 12, monthlySaving: avgIncome - avgSpend + extraSaving, existingAnnualDebtPayment: 0 });
+  simulateHomePurchase({ price, years: 3, currentAssets: o.networth, annualIncome: profile.annualIncome, monthlySaving: avgIncome - avgSpend - loanPay + extraSaving, existingAnnualDebtPayment: loanPay * 12 });
+const duration = (months: number) => (months >= 12 ? `${Math.floor(months / 12)}년${months % 12 ? ` ${months % 12}개월` : ""}` : `${months}개월`);
 const says = (script: DemoScript, ...amounts: string[]) => { for (const amount of amounts) assert.ok(script.text.includes(amount), `"${script.question}"의 답에 ${amount}이 없습니다.`); };
 
 test("추천 질문마다 준비된 답변이 있고, 같은 뜻으로 물어도 찾는다", () => {
@@ -344,11 +370,14 @@ test("소비 분석 답변의 숫자는 가짜 데이터와 같다", () => {
 
 test("퇴사 답변의 생존 기간은 현금·투자와 평균 소비로 다시 계산한 값과 같다", () => {
   const s = scriptFor("runway"), f = s.facts;
-  assert.deepEqual([f.cash, f.investments, f.liquid, f.expense], [o.cash, o.investments, o.cash + o.investments, avgSpend]);
-  assert.equal(f.months, simulateRunway({ liquidAssets: f.liquid, monthlyExpense: avgSpend }).months);
-  assert.equal(f.leanMonths, simulateRunway({ liquidAssets: f.liquid, monthlyExpense: avgSpend - f.cut }).months);
+  // 한 달 생활비는 평균 소비에 대출 상환액을 더한 것이다. 소득이 끊겨도 대출은 갚아야 한다.
+  const expense = avgSpend + loanPay;
+  assert.ok(loanPay > 0);
+  assert.deepEqual([f.cash, f.investments, f.liquid, f.spend, f.loanPayment, f.expense], [o.cash, o.investments, o.cash + o.investments, avgSpend, loanPay, expense]);
+  assert.equal(f.months, simulateRunway({ liquidAssets: o.cash + o.investments, monthlyExpense: expense }).months);
+  assert.equal(f.leanMonths, simulateRunway({ liquidAssets: o.cash + o.investments, monthlyExpense: expense - f.cut }).months);
   assert.ok(f.leanMonths > f.months);
-  says(s, `${Math.floor(f.months / 12)}년 ${f.months % 12}개월`, won(f.liquid), won(f.cash), won(f.investments), won(f.expense), wonShort(f.cut), `${Math.floor(f.leanMonths / 12)}년 ${f.leanMonths % 12}개월`);
+  says(s, `약 **${duration(f.months)}** 동안`, won(f.liquid), won(f.cash), won(f.investments), won(f.expense), `평균 소비 ${won(f.spend)}에 대출 상환액 ${won(f.loanPayment)}을`, wonShort(f.cut), `${duration(f.leanMonths)}로 늘어요`);
 });
 
 test("주택 계획 답변의 숫자는 같은 시뮬레이션으로 다시 계산한 값과 같고, 저장되는 목표와 맞는다", () => {
@@ -356,13 +385,16 @@ test("주택 계획 답변의 숫자는 같은 시뮬레이션으로 다시 계�
   const plan = homePlan(f.price);
   assert.equal(plan.feasible, false);
   assert.deepEqual(f, {
-    price: 1_500_000_000, gap: plan.equityGap, maxLoan: plan.maxLoan, equityNeeded: plan.equityNeeded, networth: o.networth, monthlySaving: avgIncome - avgSpend,
-    projected: plan.projectedEquity, required: plan.requiredMonthlySaving, additional: plan.additionalMonthlySavingNeeded, reachable: f.reachable, annualIncome: avgIncome * 12,
+    price: 1_500_000_000, gap: plan.equityGap, maxLoan: plan.maxLoan, equityNeeded: plan.equityNeeded, networth: o.networth, monthlySaving: avgIncome - avgSpend - loanPay,
+    projected: plan.projectedEquity, required: plan.requiredMonthlySaving, additional: plan.additionalMonthlySavingNeeded, reachable: f.reachable, annualIncome: profile.annualIncome,
+    loanPayment: loanPay,
   });
+  // 갚고 있는 대출이 없다고 치면 대출 한도가 더 크게 나온다. 답변은 그 대출을 넣은 값이다.
+  assert.ok(plan.maxLoan < simulateHomePurchase({ price: f.price, years: 3, currentAssets: o.networth, annualIncome: profile.annualIncome, monthlySaving: f.monthlySaving }).maxLoan);
   // 살 수 있다고 한 집값은 실제로 살 수 있고, 100만원만 올려도 못 산다.
   assert.equal(homePlan(f.reachable).feasible, true);
   assert.equal(homePlan(f.reachable + 1_000_000).feasible, false);
-  says(s, wonShort(f.price), wonShort(f.gap), wonShort(f.maxLoan), wonShort(f.equityNeeded), wonShort(f.networth), wonShort(f.monthlySaving), wonShort(f.projected), wonShort(f.required), wonShort(f.reachable), wonShort(f.annualIncome), plan.loanLimitedBy);
+  says(s, wonShort(f.price), wonShort(f.gap), wonShort(f.maxLoan), wonShort(f.equityNeeded), wonShort(f.networth), wonShort(f.monthlySaving), wonShort(f.projected), wonShort(f.required), wonShort(f.reachable), `연소득 ${wonShort(f.annualIncome)}(알려 주신 세전 연소득)`, `지금 갚는 대출(월 ${won(f.loanPayment)})`, plan.loanLimitedBy);
   const { goal } = fixtures.demo;
   assert.equal(s.effect, "save_goal");
   assert.deepEqual([goal.target_amount, goal.monthly_saving, goal.target_date, goal.monthsLeft, goal.currentNetworth], [plan.equityNeeded, f.monthlySaving, "2029-12-06", 36, o.networth]);

@@ -110,6 +110,8 @@ export type DemoFixtures = {
     /** 주택 구매 계획 답변이 저장하는 목표. */
     goal: DemoGoal;
     scripts: DemoScript[];
+    /** 사용자가 알려 준 것으로 치는 개인 정보. 주택 계획 답변이 전제로 쓴다. */
+    profile: { creditScore: number; annualIncome: number; employmentType: string; housingStatus: string };
     /** 준비되지 않은 질문에 하는 답. */
     fallback: string;
   };

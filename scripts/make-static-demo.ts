@@ -180,6 +180,14 @@ const duration = (months: number) => (months >= 12 ? `${Math.floor(months / 12)}
 const scripts: DemoScript[] = [];
 const questions = SUGGESTIONS.map(([, text]) => text);
 const script = (index: number, s: Omit<DemoScript, "question">) => scripts.push({ question: questions[index] ?? fail("추천 질문이 모자랍니다."), ...s });
+/** 사용자가 알려 준 것으로 치는 개인 정보 (데모 원장에 들어 있다). */
+const profile = {
+  creditScore: Number(base.profile.credit_score), annualIncome: Number(base.profile.annual_income),
+  employmentType: String(base.profile.employment_type ?? ""), housingStatus: String(base.profile.housing_status ?? ""),
+};
+if (!(profile.creditScore > 0 && profile.annualIncome > 0 && profile.employmentType && profile.housingStatus)) fail("데모 원장에 신용점수·연소득·고용 형태·주거 형태가 없습니다.");
+/** 지금 갚고 있는 대출의 월 상환액. 시뮬레이션 도구는 이만큼을 생활비와 DSR에 더하고 모을 돈에서 뺀다. */
+const loanPay = base.monthlyLoanPayments;
 
 // (1) 이번 달 소비
 {
@@ -213,16 +221,17 @@ const script = (index: number, s: Omit<DemoScript, "question">) => scripts.push(
 {
   const run = await tool<Runway>("simulate_runway");
   const months = run.months ?? fail("생존 기간이 끝없이 나옵니다.");
+  if (run.assumptions.monthlyExpense !== base.avgMonthlySpend + loanPay) fail("생존 기간의 한 달 생활비가 평균 소비와 대출 상환액의 합이 아닙니다. 답변 글을 고쳐 주세요.");
   const cut = 300_000;
   const lean = (await tool<Runway>("simulate_runway", { monthlyExpense: run.assumptions.monthlyExpense - cut })).months ?? fail("줄인 생존 기간이 끝없이 나옵니다.");
   script(1, {
     id: "runway", keywords: [["퇴사"], ["몇 년", "생활"], ["얼마나", "버"]], tools: ["finance_overview", "simulate_runway"],
-    facts: { months, leanMonths: lean, liquid: run.assumptions.liquidAssets, cash: base.cash, investments: base.investments, expense: run.assumptions.monthlyExpense, cut },
+    facts: { months, leanMonths: lean, liquid: run.assumptions.liquidAssets, cash: base.cash, investments: base.investments, spend: base.avgMonthlySpend, loanPayment: loanPay, expense: run.assumptions.monthlyExpense, cut },
     text: [
       `지금 퇴사하면 약 **${duration(months)}** 동안 생활할 수 있어요.`,
       "",
       `- 바로 쓸 수 있는 돈은 ${won(run.assumptions.liquidAssets)}이에요. 현금 ${won(base.cash)}에 투자 ${won(base.investments)}을 더했어요.`,
-      `- 한 달 생활비는 ${won(run.assumptions.monthlyExpense)}으로 잡았어요. 최근 세 달(${span}) 평균 소비예요.`,
+      `- 한 달 생활비는 ${won(run.assumptions.monthlyExpense)}으로 잡았어요. 최근 세 달(${span}) 평균 소비${loanPay ? ` ${won(base.avgMonthlySpend)}에 대출 상환액 ${won(loanPay)}을 더했어요` : "예요"}.`,
       `- 생활비를 한 달에 ${wonShort(cut)} 줄이면 ${duration(lean)}로 늘어요.`,
       "",
       `가정: 퇴사 뒤 소득은 없고, 남은 돈은 물가를 뺀 수익률 연 ${pct(run.assumptions.annualRealReturn)}로 불어난다고 봤어요. 세금과 건강보험료가 달라지는 것은 넣지 않았어요.`,
@@ -269,7 +278,7 @@ let goal: DemoGoal;
   await api(`/goals/${saved.id}`, "DELETE");
   script(2, {
     id: "home", keywords: [["아파트"], ["집", "사고"], ["내 집"]], tools: ["finance_overview", "get_profile", "simulate_home_purchase", "save_goal"], effect: "save_goal",
-    facts: { price: PRICE, gap: home.equityGap, maxLoan: home.maxLoan, equityNeeded: home.equityNeeded, networth: a.currentAssets, monthlySaving: a.monthlySaving, projected: home.projectedEquity, required: home.requiredMonthlySaving, additional: home.additionalMonthlySavingNeeded, reachable, annualIncome: a.annualIncome },
+    facts: { price: PRICE, gap: home.equityGap, maxLoan: home.maxLoan, equityNeeded: home.equityNeeded, networth: a.currentAssets, monthlySaving: a.monthlySaving, projected: home.projectedEquity, required: home.requiredMonthlySaving, additional: home.additionalMonthlySavingNeeded, reachable, annualIncome: a.annualIncome, loanPayment: loanPay },
     text: [
       `지금 속도로는 ${YEARS}년 안에 ${wonShort(PRICE)} 아파트를 사기 어려워요. 내 돈이 **${wonShort(home.equityGap)}** 모자라요.`,
       "",
@@ -282,7 +291,7 @@ let goal: DemoGoal;
       "",
       "목표와 단계별 계획을 저장했어요. 홈에서 진행 상황을 볼 수 있어요.",
       "",
-      `가정: 연소득 ${wonShort(a.annualIncome)}(최근 세 달 평균 월소득의 12배), LTV ${pct(a.ltv)}, DSR ${pct(a.dsrLimit)}, 금리 ${pct(a.loanRate)}(한도 심사는 ${pct(a.stressRate)}), ${a.loanYears}년 원리금균등, 물가를 뺀 수익률 연 ${pct(a.annualRealReturn)}. 집값이 오르는 것은 넣지 않았고, 실제 한도는 은행 심사에서 달라져요.`,
+      `가정: 연소득 ${wonShort(a.annualIncome)}(${a.annualIncome === profile.annualIncome ? "알려 주신 세전 연소득" : "최근 세 달 평균 월소득의 12배"}), LTV ${pct(a.ltv)}, DSR ${pct(a.dsrLimit)}, 금리 ${pct(a.loanRate)}(한도 심사는 ${pct(a.stressRate)}), ${a.loanYears}년 원리금균등, 물가를 뺀 수익률 연 ${pct(a.annualRealReturn)}.${loanPay ? ` 지금 갚는 대출(월 ${won(loanPay)})은 모을 돈과 대출 한도에서 먼저 뺐어요.` : ""} 집값이 오르는 것은 넣지 않았고, 실제 한도는 은행 심사에서 달라져요.`,
     ].join("\n"),
   });
 }
@@ -389,7 +398,7 @@ const fixtures: DemoFixtures = {
   // 폰 연결과 자동 실행은 이 컴퓨터의 네트워크·설정을 드러내므로 묻지 않고 꺼진 상태로 둔다.
   phone: { access: false, hostPinned: false, tailscale: false, endpoints: [], devices: [], offer: null },
   autostart: { supported: false, enabled: false, managed: false },
-  demo: { classify: held, goal, scripts, fallback },
+  demo: { classify: held, goal, scripts, profile, fallback },
 };
 const session = await api<DemoFixtures["session"]>("/session");
 if (session.role !== "owner" || session.mode !== "demo" || state.mode !== "demo") fail("데모 서버가 아닙니다.");
