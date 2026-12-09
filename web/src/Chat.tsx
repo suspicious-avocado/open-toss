@@ -15,10 +15,15 @@ const TOOL_LABEL: Record<string, string> = {
   save_goal: "목표 저장", list_goals: "목표 확인", save_dashboard: "대시보드 만들기", list_dashboards: "대시보드 확인", delete_dashboard: "대시보드 삭제",
   save_alert: "알림 만들기", list_alerts: "알림 확인", delete_alert: "알림 삭제",
   save_routine: "루틴 만들기", list_routines: "루틴 확인", delete_routine: "루틴 삭제",
+  borrowing_snapshot: "대출 여건 확인", simulate_borrowing: "빌리는 경로 계산", web_search: "웹에서 찾아보는 중", web_read: "페이지 읽는 중",
 };
 // http 주소에서는 crypto.randomUUID를 쓸 수 없어 직접 만든다. 같은 메시지를 두 번 받지 않게 하는 번호다.
 const newClientId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-const label = (name: string) => TOOL_LABEL[name] ?? name;
+type ToolPart = Extract<Part, { type: "tool" }>;
+/** 진행 표시에 쓸 말. 서버가 정해 준 말(어느 검색 엔진인지 등)이 있으면 그것을 쓴다. */
+const label = (t: ToolPart) => t.label ?? TOOL_LABEL[t.name] ?? t.name;
+/** 말 뒤에 검색어나 읽는 사이트를 붙인다. 무엇이 바깥으로 나갔는지 사용자가 볼 수 있다. */
+const step = (t: ToolPart) => (t.detail ? `${label(t)} · ${t.detail}` : label(t));
 
 type Props = {
   state: AppState | null;
@@ -249,17 +254,19 @@ function MessageView({ m, openBoard, live, onResume }: { m: Message; openBoard: 
   );
 }
 
-function Activity({ items, active }: { items: Extract<Part, { type: "tool" }>[]; active: boolean }) {
+function Activity({ items, active }: { items: ToolPart[]; active: boolean }) {
   const [open, setOpen] = useState(false);
   const current = items.at(-1)!;
   const failed = items.filter((t) => t.status === "error").length;
+  // 하는 중이거나 한 단계뿐이면 그 단계의 검색어·사이트까지 보여 준다. 긴 검색어는 한 줄에서 끝을 줄인다.
+  const single = active || items.length === 1;
   return (
     <>
       <button className="activity" onClick={() => setOpen(!open)} aria-expanded={open}>
         {active ? <span className="spin" /> : <span className="check">✓</span>}
-        <span>{active ? `${label(current.name)}…` : items.length === 1 ? label(current.name) : `${label(items[0].name)} 외 ${items.length - 1}단계`}{failed ? ` · 실패 ${failed}` : ""}</span>
+        <span className={single && current.detail ? "clip" : undefined}>{active ? `${step(current)}…` : single ? step(current) : `${label(items[0])} 외 ${items.length - 1}단계`}{failed ? ` · 실패 ${failed}` : ""}</span>
       </button>
-      {open && <div className="activity-list">{items.map((t) => <div key={t.id}>{t.status === "error" ? "✕" : "·"} {label(t.name)}</div>)}</div>}
+      {open && <div className="activity-list">{items.map((t) => <div key={t.id} className={t.detail ? "clip" : undefined}>{t.status === "error" ? "✕" : "·"} {step(t)}</div>)}</div>}
     </>
   );
 }

@@ -179,8 +179,9 @@ export function Skeleton({ title }: { title?: string }) {
   );
 }
 
-export const Switch = ({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) => (
-  <button className="switch" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} />
+/** disabled: 화면에서 바꿀 수 없는 스위치. 흐리게 보이고 눌리지 않는다. */
+export const Switch = ({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) => (
+  <button className="switch" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} />
 );
 
 // ── 마크다운 (채팅 답변용 최소 구현: 문단, 목록, 제목, 표, 굵게, 코드) ──────

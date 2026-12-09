@@ -136,6 +136,16 @@ export function Settings({ state, session, refreshState, onThemeChanged, onLeft 
             </div>
             <Switch on={s.engineFailover} label="한도에 걸리면 다른 AI로 이어 가기" onChange={(v) => void patch({ engineFailover: v })} />
           </div>
+          <div className="row">
+            <div className="main">
+              <div className="title" style={{ whiteSpace: "normal" }}>웹에서 찾아보기</div>
+              <div className="sub" style={{ whiteSpace: "normal", lineHeight: 1.45 }}>
+                {s.webResearchLocked ? "환경 변수로 꺼 두었습니다. " : ""}금리·상품을 물으면 이 컴퓨터의 Chrome으로 네이버·구글에서 찾아봅니다. 검색어는 그 사이트로 나갑니다.
+              </div>
+            </div>
+            {/* 환경 변수(OPEN_TOSS_WEB=off)로 꺼 둔 동안에는 설정과 상관없이 꺼져 있고, 화면에서 켤 수 없다. */}
+            <Switch on={s.webResearch && !s.webResearchLocked} disabled={s.webResearchLocked} label="웹에서 찾아보기" onChange={(v) => void patch({ webResearch: v })} />
+          </div>
           <Activity />
         </div>
 

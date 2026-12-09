@@ -87,7 +87,8 @@ export async function previewImportFile(file: File): Promise<ImportPreview> {
 export type Part =
   | { type: "text"; text: string }
   | { type: "file"; id: string; name: string; kind: UploadInfo["kind"] }
-  | { type: "tool"; id: string; name: string; status: "start" | "done" | "error"; input?: unknown }
+  // label: 진행 표시에 쓸 말을 서버가 정해 준 도구. detail: 그 옆에 보여 줄 짧은 내용(검색어, 읽는 사이트).
+  | { type: "tool"; id: string; name: string; status: "start" | "done" | "error"; input?: unknown; label?: string; detail?: string }
   | { type: "approval"; approvalId: string }
   | { type: "dashboard"; dashboardId: string; title: string }
   | { type: "note"; text: string }
@@ -151,7 +152,11 @@ export type AppState = {
   mode: "demo" | "live";
   role: "owner" | "device";
   collect: CollectStatus;
-  settings: { engine: Engine; claudeModel: string; codexModel: string; externalMcpWrite: boolean; engineFailover: boolean; autoClassify: boolean };
+  settings: {
+    engine: Engine; claudeModel: string; codexModel: string; externalMcpWrite: boolean; engineFailover: boolean; autoClassify: boolean;
+    /** 채팅 에이전트가 웹을 찾아봐도 되는지. webResearchLocked면 환경 변수로 꺼 둔 것이라 화면에서 켤 수 없다. */
+    webResearch: boolean; webResearchLocked: boolean;
+  };
   unreadChats: number;
   externalMcp: { path: string; toolCount: number } | null;
   unread: number;
