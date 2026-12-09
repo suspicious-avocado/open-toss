@@ -5,7 +5,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { simulateGoal, simulateHomePurchase, simulateRunway } from "../src/core/simulate.ts";
+import { planBorrowing, type Candidate } from "../src/core/borrow.ts";
+import { LOAN_RULES } from "../src/core/loan-rules.ts";
+import { loanPayment, simulateGoal, simulateHomePurchase, simulateRunway } from "../src/core/simulate.ts";
 import {
   createDemoBackend, DEMO_UNAVAILABLE, monthlyTotals, nextRoutineRun, pickScript, spendByCategory,
   type DemoEvent, type DemoFixtures, type DemoMessage, type DemoPart, type DemoScript,
@@ -17,9 +19,9 @@ const ROOT = resolve(import.meta.dirname, "..");
 const work = mkdtempSync(join(tmpdir(), "open-toss-static-demo-test-"));
 const node = (args: string[], env: Record<string, string | undefined> = {}) =>
   execFileSync(process.execPath, ["--disable-warning=ExperimentalWarning", ...args], { cwd: ROOT, stdio: "pipe", env: { ...process.env, ...env } });
-function generate(name: string): string {
+function generate(name: string, env: Record<string, string | undefined> = {}): string {
   const out = join(work, name);
-  node([join(ROOT, "scripts/make-static-demo.ts"), "--out", out]);
+  node([join(ROOT, "scripts/make-static-demo.ts"), "--out", out], env);
   return readFileSync(out, "utf8");
 }
 const raw = generate("fixtures.json");
@@ -72,6 +74,9 @@ test("가짜 데이터에는 화면이 처음 그리는 데 필요한 것이 모
   assert.ok(fixtures.runs.length >= 1);
   assert.deepEqual(fixtures.goals, []);
   assert.deepEqual(fixtures.sessions, []);
+  // 웹에서 찾아보기는 켜져 있고 잠겨 있지 않다 (만드는 컴퓨터의 환경 변수와 상관없이).
+  assert.deepEqual([fixtures.state.settings.webResearch, fixtures.state.settings.webResearchLocked], [true, false]);
+  assert.equal(JSON.parse(generate("web-off.json", { OPEN_TOSS_WEB: "off" })).state.settings.webResearchLocked, false);
 });
 
 test("가짜 데이터의 수집 시각은 고정돼 있고, 두 번 만들어도 같은 내용이 나온다", () => {
@@ -222,6 +227,13 @@ test("가짜 서버에서 알림을 읽고, 설정을 바꾸고, 알림 조건�
   const saved = await b.request("PATCH", "/settings", { engine: "codex", codexModel: " gpt ", autoClassify: false, engineFailover: "yes", token: "x" });
   assert.deepEqual(saved, { ...fixtures.state.settings, engine: "codex", codexModel: "gpt", autoClassify: false });
   assert.deepEqual(((await b.request("GET", "/state")) as DemoFixtures["state"]).settings, saved);
+  // 웹에서 찾아보기도 다른 스위치처럼 껐다 켤 수 있다. 참·거짓이 아닌 값과 잠금 여부는 받지 않는다.
+  const webOff = await b.request("PATCH", "/settings", { webResearch: false, webResearchLocked: true });
+  assert.deepEqual(webOff, { ...(saved as object), webResearch: false, webResearchLocked: false });
+  assert.equal(((await b.request("GET", "/state")) as DemoFixtures["state"]).settings.webResearch, false);
+  assert.equal(((await b.request("PATCH", "/settings", { webResearch: "true" })) as DemoFixtures["state"]["settings"]).webResearch, false);
+  assert.equal(((await b.request("PATCH", "/settings", { webResearch: true })) as DemoFixtures["state"]["settings"]).webResearch, true);
+  assert.equal(fixtures.state.settings.webResearch, true);
 
   const [alert] = fixtures.alerts, [routine] = fixtures.routines, [board] = fixtures.dashboards;
   await b.request("PATCH", `/alerts/${alert.id}`, { enabled: false });
@@ -328,11 +340,12 @@ const avgSpend = average("spend"), avgIncome = average("income");
 const homePlan = (price: number, extraSaving = 0) =>
   simulateHomePurchase({ price, years: 3, currentAssets: o.networth, annualIncome: profile.annualIncome, monthlySaving: avgIncome - avgSpend - loanPay + extraSaving, existingAnnualDebtPayment: loanPay * 12 });
 const duration = (months: number) => (months >= 12 ? `${Math.floor(months / 12)}년${months % 12 ? ` ${months % 12}개월` : ""}` : `${months}개월`);
+const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
 const says = (script: DemoScript, ...amounts: string[]) => { for (const amount of amounts) assert.ok(script.text.includes(amount), `"${script.question}"의 답에 ${amount}이 없습니다.`); };
 
 test("추천 질문마다 준비된 답변이 있고, 같은 뜻으로 물어도 찾는다", () => {
   const { scripts } = fixtures.demo;
-  assert.equal(SUGGESTIONS.length, 5);
+  assert.equal(SUGGESTIONS.length, 6);
   assert.deepEqual(scripts.map((s) => s.question), SUGGESTIONS.map(([, text]) => text));
   for (const s of scripts) {
     assert.equal(pickScript(scripts, s.question), s);
@@ -347,6 +360,9 @@ test("추천 질문마다 준비된 답변이 있고, 같은 뜻으로 물어도
   assert.equal(pickScript(scripts, "이번 달 소비 분석")?.id, "spending");
   assert.equal(pickScript(scripts, "아파트 살 수 있을까")?.id, "home");
   assert.equal(pickScript(scripts, "부업 추천해 줘")?.id, "income");
+  assert.equal(pickScript(scripts, "급하게 돈이 필요한데 어디서 빌릴까?")?.id, "borrow");
+  assert.equal(pickScript(scripts, "대출 받는 순서 알려 줘")?.id, "borrow");
+  assert.equal(pickScript(scripts, "아파트 사려면 대출이 얼마나 나와?")?.id, "home");
   assert.equal(pickScript(scripts, "오늘 날씨 어때?"), null);
 });
 
@@ -427,6 +443,90 @@ test("추가 소득 답변의 집값은 주택 계획 답변과 이어지고, �
   says(s, wonShort(f.additional), wonShort(f.reachable), `월 ${wonShort(f.side)} | ${wonShort(f.withSide)}`, `월 ${wonShort(f.side * 2)} | ${wonShort(f.withDouble)}`);
 });
 
+test("돈이 필요할 때 답변의 경로와 금액은 가짜 데이터와 예시 후보로 다시 계산한 값과 같다", () => {
+  const s = scriptFor("borrow"), f = s.facts;
+  const { amount, candidates } = fixtures.demo.borrowing;
+  assert.equal(amount, 30_000_000);
+  // 원장에서 담보가 될 수 있는 것: 저축 통장, 보유종목, 직접 적은 보험 해지환급금 (src/core/ledger.ts의 borrowingBasis와 같은 규칙).
+  const deposit = o.accounts.filter((a) => a.kind === "savings" && !a.name.includes("청약")).reduce((sum, a) => sum + a.balance, 0);
+  const insurance = o.assets.filter((a) => a.kind === "other" && /해지환급금|해약환급금|보험/.test(`${a.name} ${a.memo ?? ""}`)).reduce((sum, a) => sum + a.value, 0);
+  const securities = (o.holdings as { value: number }[]).reduce((sum, h) => sum + h.value, 0);
+  assert.ok(deposit > 0 && insurance > 0 && securities > 0);
+  const plan = planBorrowing({
+    amount, candidates: candidates as Candidate[], annualIncome: profile.annualIncome,
+    loans: loans.map((l) => ({ name: l.name, balance: l.balance, rate: l.rate, monthlyPayment: l.monthly_payment })),
+    collateral: { depositBalance: deposit, insuranceSurrenderValue: insurance, securitiesValue: securities },
+  });
+  const { route } = plan, steps = route.steps;
+  const card = plan.candidates.find((c) => c.kind === "card_loan")!;
+  assert.deepEqual(steps.map((step) => step.kind), ["deposit_secured", "insurance_policy", "bank_credit"]);
+  assert.deepEqual([route.covered, route.uncovered, card.usableAmount], [amount, 0, amount]);
+  const expected: Record<string, number> = {
+    need: amount, covered: route.covered,
+    ...Object.fromEntries(steps.flatMap((step) => [[`amount${step.order}`, step.amount], [`payMin${step.order}`, step.monthlyPayment.min], [`payMax${step.order}`, step.monthlyPayment.max]])),
+    monthlyMin: route.monthlyPayment.min, monthlyMax: route.monthlyPayment.max, interestMin: route.totalInterest.min, interestMax: route.totalInterest.max, atMaturity: route.atMaturity.max,
+    existingPayment: loanPay, dsrBefore: plan.debtService.dsr!, dsrAfter: route.dsrAfter!, dsrCap: LOAN_RULES.dsrCapBank.value,
+    cardInterestMin: card.totalInterest!.min, cardInterestMax: card.totalInterest!.max,
+    annualIncome: profile.annualIncome, creditScore: profile.creditScore, deposit, insurance,
+  };
+  assert.deepEqual(f, expected);
+
+  // 같은 값을 경로 계산기 없이 셈으로도 확인한다.
+  const [byDeposit, byInsurance, credit] = ["deposit_secured", "insurance_policy", "bank_credit"].map((kind) => candidates.find((c) => c.kind === kind)!);
+  const term = credit.termMonths;
+  assert.ok(candidates.every((c) => c.termMonths === term));
+  // 담보대출은 담보의 정해 둔 비율까지, 나머지는 신용대출이 채운다.
+  assert.deepEqual([f.amount1, f.amount2, f.amount3], [Math.round(deposit * byDeposit.collateralRatio!), Math.round(insurance * byInsurance.collateralRatio!), amount - f.amount1 - f.amount2]);
+  // 이자만 내는 대출: 달마다 금액 × 금리 ÷ 12, 만기에 원금. 원리금균등: 같은 금액을 달마다 내고, 낸 돈에서 원금을 뺀 것이 이자.
+  const monthlyInterest = (principal: number, rate: number) => (principal * rate) / 12;
+  const installment = (rate: number) => loanPayment(f.amount3, rate, term / 12);
+  assert.deepEqual([f.payMin1, f.payMax1], [Math.round(monthlyInterest(f.amount1, byDeposit.rateMin)), Math.round(monthlyInterest(f.amount1, byDeposit.rateMax))]);
+  assert.deepEqual([f.payMin2, f.payMax2], [Math.round(monthlyInterest(f.amount2, byInsurance.rateMin)), Math.round(monthlyInterest(f.amount2, byInsurance.rateMax))]);
+  assert.deepEqual([f.payMin3, f.payMax3], [Math.round(installment(credit.rateMin)), Math.round(installment(credit.rateMax))]);
+  assert.deepEqual([f.monthlyMin, f.monthlyMax], [f.payMin1 + f.payMin2 + f.payMin3, f.payMax1 + f.payMax2 + f.payMax3]);
+  const interest = (edge: "rateMin" | "rateMax") => Math.round(monthlyInterest(f.amount1, byDeposit[edge]) * term) + Math.round(monthlyInterest(f.amount2, byInsurance[edge]) * term) + Math.round(installment(credit[edge]) * term - f.amount3);
+  assert.deepEqual([f.interestMin, f.interestMax], [interest("rateMin"), interest("rateMax")]);
+  assert.equal(f.atMaturity, f.amount1 + f.amount2);
+  // DSR: 지금은 갚고 있는 대출의 연 상환액 ÷ 연소득. 받은 뒤에는 신용대출의 연 상환액(최고 금리)이 더해지고, 담보대출 둘은 들어가지 않는다.
+  const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
+  assert.equal(f.dsrBefore, round4((loanPay * 12) / profile.annualIncome));
+  assert.equal(f.dsrAfter, round4((loanPay * 12 + installment(credit.rateMax) * 12) / profile.annualIncome));
+  assert.ok(f.dsrBefore < f.dsrAfter && f.dsrAfter < f.dsrCap);
+  // 경로에 넣지 않은 카드론으로 전부 빌리면 이자가 더 많다.
+  assert.ok(f.cardInterestMin > f.interestMax);
+
+  const range = (min: number, max: number) => `${won(min)}~${won(max)}`;
+  const rate = (c: { rateMin: number; rateMax: number }) => `연 ${pct(c.rateMin)}~${pct(c.rateMax)}`;
+  says(s, `${wonShort(amount)}은 **예·적금 담보대출 → 보험계약대출 → 은행 신용대출** 순서`,
+    `1. 예·적금 담보대출 **${wonShort(f.amount1)}**: ${rate(byDeposit)}, 매달 이자만 ${range(f.payMin1, f.payMax1)}`,
+    `2. 보험계약대출 **${wonShort(f.amount2)}**: ${rate(byInsurance)}, 매달 이자만 ${range(f.payMin2, f.payMax2)}`,
+    `3. 은행 신용대출 **${wonShort(f.amount3)}**: ${rate(credit)}, ${duration(term)} 원리금균등으로 매달 ${range(f.payMin3, f.payMax3)}`,
+    `매달 내는 돈은 모두 ${range(f.monthlyMin, f.monthlyMax)}`, `${duration(term)} 동안의 이자는 ${range(f.interestMin, f.interestMax)}`,
+    `${duration(term)} 뒤 원금 ${wonShort(f.atMaturity)}을 한꺼번에`,
+    `지금 갚는 대출(월 ${won(f.existingPayment)})까지 더한 DSR은 ${pct(f.dsrBefore)}에서 ${pct(f.dsrAfter)}로`, `은행 한도는 ${pct(f.dsrCap)}예요(${LOAN_RULES.dsrCapBank.asOf}에 확인한 값)`,
+    `마이너스통장(${rate(candidates.find((c) => c.kind === "overdraft")!)})과 카드론(${rate(candidates.find((c) => c.kind === "card_loan")!)})`, `이자가 ${range(f.cardInterestMin, f.cardInterestMax)}으로 늘고`,
+    `세전 연소득 ${wonShort(profile.annualIncome)}, 신용점수 ${profile.creditScore}점, ${profile.employmentType}(알려 주신 값)`,
+    `통장 ${wonShort(deposit)}의 ${pct(byDeposit.collateralRatio!)}`, `보험 해지환급금 ${wonShort(insurance)}의 ${pct(byInsurance.collateralRatio!)}`);
+});
+
+test("돈이 필요할 때 답변은 금리가 예시임과 심사·자문·신청에 관한 사실을 밝히고, 약속하는 말을 쓰지 않는다", () => {
+  const s = scriptFor("borrow");
+  const { candidates } = fixtures.demo.borrowing;
+  // 데모는 웹을 찾아보지 않는다. 후보는 모두 예시이고, 출처 칸에도 그렇게 적혀 있으며 주소는 없다.
+  assert.deepEqual(candidates.map((c) => c.kind), ["deposit_secured", "insurance_policy", "bank_credit", "overdraft", "card_loan"]);
+  for (const c of candidates) {
+    assert.match(c.name, /^예시 /);
+    assert.deepEqual(c.source, { title: "데모용 예시 금리 (실제 상품 아님)", url: "", asOf: fixtures.today });
+    assert.ok(c.rateMin > 0 && c.rateMin < c.rateMax && c.rateMax < LOAN_RULES.maxLegalRate.value);
+  }
+  assert.match(s.text, /이 데모는 실제로 웹을 찾아보지 않아요\. 위 금리와 담보 비율은 \*\*데모용 예시\*\*이고, 설치한 앱은 지금 금리를 웹에서 찾아 출처와 기준일을 함께 적어요\./);
+  assert.match(s.text, /실제 금리와 한도는 각 금융사의 심사로 정해지니/);
+  assert.match(s.text, /이 답은 금융 자문이 아니고, open-toss는 대출을 신청하지 않아요\.$/);
+  assert.doesNotMatch(s.text, /추천|보장|승인|확정|https?:/);
+  // 다른 답변과 견줄 만한 길이.
+  assert.ok(s.text.length < 1000, `답이 너무 깁니다: ${s.text.length}자`);
+});
+
 // ── 채팅: 준비된 답변을 흘려보낸다 ────────────────────────────────────────
 test("추천 질문을 보내면 실제 서버와 같은 순서로 도구 단계가 먼저 나오고 답이 조금씩 이어진다", async () => {
   const b = instant();
@@ -437,10 +537,10 @@ test("추천 질문을 보내면 실제 서버와 같은 순서로 도구 단계
   const steps = events.filter((e) => e.type === "parts").map((e) => e.parts);
   assert.deepEqual(steps[0], []);
   // 도구 단계: 하나씩 시작했다가 끝나고, 글은 모든 단계가 끝난 뒤에 온다.
-  assert.deepEqual(steps[1].map((p) => [p.type, p.type === "tool" && p.name, p.type === "tool" && p.status]), [["tool", s.tools[0], "start"]]);
+  assert.deepEqual(steps[1].map((p) => [p.type, p.type === "tool" && p.name, p.type === "tool" && p.status]), [["tool", s.tools[0].name, "start"]]);
   assert.deepEqual(steps[2].map((p) => p.type === "tool" && p.status), ["done"]);
   const firstText = steps.findIndex((parts) => parts.some((p) => p.type === "text"));
-  assert.deepEqual(steps[firstText].filter((p) => p.type === "tool").map((p) => p.type === "tool" && [p.name, p.status]), s.tools.map((name) => [name, "done"]));
+  assert.deepEqual(steps[firstText].filter((p) => p.type === "tool").map((p) => p.type === "tool" && [p.name, p.status]), s.tools.map((t) => [t.name, "done"]));
   // 글은 여러 번에 나뉘어 길어지기만 하고, 끝에는 준비된 답 그대로다.
   const texts = steps.slice(firstText).map(textOf);
   assert.ok(texts.length > 20);
@@ -456,6 +556,28 @@ test("추천 질문을 보내면 실제 서버와 같은 순서로 도구 단계
   assert.deepEqual([session.title, session.engine, session.unread], [s.question.slice(0, 40), "claude", 0]);
   const [run] = (await b.request("GET", "/runs")) as DemoFixtures["runs"];
   assert.deepEqual([run.kind, run.status, run.toolCalls, run.title], ["chat", "completed", s.tools.length, s.question]);
+});
+
+test("돈이 필요할 때 답변은 실제 흐름과 같은 도구 단계를 진행 표시에 쓸 말, 검색어, 읽는 곳과 함께 보여 준다", async () => {
+  const s = scriptFor("borrow");
+  assert.deepEqual(s.tools, [
+    { name: "borrowing_snapshot", label: "대출 여건 확인" },
+    { name: "web_search", label: "네이버에서 찾아보는 중", detail: "직장인 신용대출 금리 비교공시" },
+    { name: "web_read", label: "페이지 읽는 중", detail: "example.com" },
+    { name: "simulate_borrowing", label: "빌리는 경로 계산" },
+  ]);
+  // 검색어에는 사용자를 알아볼 수 있는 숫자(금액, 연소득, 신용점수)가 없다.
+  assert.doesNotMatch(s.tools[1].detail!, /\d/);
+  const { events, messages } = await ask(instant(), s.question);
+  const toolsOf = (parts: DemoPart[]) => parts.flatMap((p) => (p.type === "tool" ? [p] : []));
+  assert.deepEqual(toolsOf(messages[1].parts).map(({ name, status, label, detail }) => ({ name, status, label, detail })), s.tools.map((t) => ({ name: t.name, status: "done", label: t.label, detail: t.detail })));
+  // 찾아보는 동안에도 검색어가 함께 온다.
+  const searching = events.flatMap((e) => (e.type === "parts" ? toolsOf(e.parts) : [])).find((p) => p.name === "web_search" && p.status === "start");
+  assert.deepEqual([searching?.label, searching?.detail], [s.tools[1].label, s.tools[1].detail]);
+  assert.equal(textOf(messages[1].parts), s.text);
+  // 따로 정해 둔 말이 없는 도구의 단계에는 label·detail이 붙지 않는다 (화면이 도구 이름으로 고른다).
+  const plain = toolsOf((await ask(instant(), scriptFor("runway").question)).messages[1].parts);
+  assert.ok(plain.length === 2 && plain.every((p) => !("label" in p) && !("detail" in p)));
 });
 
 test("움직임 줄이기를 켠 기기에는 답변 글을 한 번에 보낸다", async () => {

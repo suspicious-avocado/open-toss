@@ -41,7 +41,11 @@ export type DemoOverview = {
   month: string; monthly: { month: string; spend: number; income: number }[]; byCategory: { name: string; amount: number }[];
   cardUsage: DemoCardUsage; txnCount: number; pendingCount: number; lastSync: { finished_at: string; summary: string } | null;
 };
-export type DemoSettings = { engine: "claude" | "codex"; claudeModel: string; codexModel: string; externalMcpWrite: boolean; engineFailover: boolean; autoClassify: boolean };
+export type DemoSettings = {
+  engine: "claude" | "codex"; claudeModel: string; codexModel: string; externalMcpWrite: boolean; engineFailover: boolean; autoClassify: boolean;
+  /** 웹에서 찾아보기. 데모에서는 스위치만 움직이고, 준비된 답변은 그대로다. */
+  webResearch: boolean; webResearchLocked: boolean;
+};
 export type DemoState = {
   mode: "demo"; role: "owner";
   collect: { state: "idle"; configured: boolean; startedAt: string | null; finishedAt: string | null; summary: string | null; error: string | null; nextAt: string | null };
@@ -67,6 +71,14 @@ export type DemoRun = {
 };
 export type DemoPhone = { access: boolean; hostPinned: boolean; tailscale: boolean; endpoints: Row[]; devices: { id: string; name: string }[]; offer: null };
 
+/** 답하기 전에 보여 줄 도구 단계 하나. label·detail은 실제 서버가 붙여 주는 것과 같다(진행 표시에 쓸 말, 검색어나 읽는 사이트). */
+export type DemoStep = { name: string; label?: string; detail?: string };
+/** "돈이 필요할 때" 답변에 쓴 대출 후보. 데모는 웹을 찾아볼 수 없어서 예시 값을 쓴다 (src/core/borrow.ts의 Candidate와 같은 모양). */
+export type DemoLoanCandidate = {
+  name: string; kind: string; lenderTier: string; rateMin: number; rateMax: number; maxAmount?: number; termMonths: number; repayment: string;
+  collateralRatio?: number; source: { title: string; url: string; asOf: string };
+};
+
 /** 준비된 답변 하나. 숫자는 만들 때 가짜 원장에서 계산해 글에 넣고, 무엇을 넣었는지 facts에 남긴다. */
 export type DemoScript = {
   id: string;
@@ -75,7 +87,7 @@ export type DemoScript = {
   /** 비슷하게 물어도 알아듣게 한다. 한 묶음의 낱말이 모두 들어 있으면 이 답을 쓴다. */
   keywords: string[][];
   /** 답하기 전에 차례로 보여 줄 도구 단계. */
-  tools: string[];
+  tools: DemoStep[];
   text: string;
   /** 답하면서 데이터에 생기는 변화. save_goal은 demo.goal을 목표 목록에 더한다. */
   effect?: "save_goal";
@@ -110,8 +122,10 @@ export type DemoFixtures = {
     /** 주택 구매 계획 답변이 저장하는 목표. */
     goal: DemoGoal;
     scripts: DemoScript[];
-    /** 사용자가 알려 준 것으로 치는 개인 정보. 주택 계획 답변이 전제로 쓴다. */
+    /** 사용자가 알려 준 것으로 치는 개인 정보. 주택 계획과 "돈이 필요할 때" 답변이 전제로 쓴다. */
     profile: { creditScore: number; annualIncome: number; employmentType: string; housingStatus: string };
+    /** "돈이 필요할 때" 답변의 전제: 필요한 금액과, 웹 조사 대신 쓴 예시 후보. */
+    borrowing: { amount: number; candidates: DemoLoanCandidate[] };
     /** 준비되지 않은 질문에 하는 답. */
     fallback: string;
   };
@@ -119,7 +133,7 @@ export type DemoFixtures = {
 
 export type DemoPart =
   | { type: "text"; text: string }
-  | { type: "tool"; id: string; name: string; status: "start" | "done" | "error" }
+  | { type: "tool"; id: string; name: string; status: "start" | "done" | "error"; label?: string; detail?: string }
   | { type: "error"; text: string };
 export type DemoMessage = { id: string; role: "user" | "assistant"; parts: DemoPart[]; created_at: string };
 export type DemoQueueItem = { id: string; text: string; files: number };
@@ -297,9 +311,9 @@ export function createDemoBackend(fixtures: DemoFixtures, options: DemoOptions =
     push();
 
     play: {
-      for (const name of script?.tools ?? []) {
+      for (const { name, label, detail } of script?.tools ?? []) {
         if (!(await wait(420))) break play;
-        const step: DemoPart = { type: "tool", id: newId("tool"), name, status: "start" };
+        const step: DemoPart = { type: "tool", id: newId("tool"), name, status: "start", ...(label ? { label } : {}), ...(detail ? { detail } : {}) };
         live.parts.push(step);
         push();
         if (!(await wait(640))) break play;
@@ -358,7 +372,7 @@ export function createDemoBackend(fixtures: DemoFixtures, options: DemoOptions =
     if (body.engine === "claude" || body.engine === "codex") s.engine = body.engine;
     if (typeof body.claudeModel === "string") s.claudeModel = body.claudeModel.trim();
     if (typeof body.codexModel === "string") s.codexModel = body.codexModel.trim();
-    for (const key of ["externalMcpWrite", "engineFailover", "autoClassify"] as const) if (typeof body[key] === "boolean") s[key] = body[key];
+    for (const key of ["externalMcpWrite", "engineFailover", "autoClassify", "webResearch"] as const) if (typeof body[key] === "boolean") s[key] = body[key];
     return s;
   });
   route("GET", "/collect", () => db.state.collect);

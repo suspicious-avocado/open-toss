@@ -6,6 +6,7 @@
 //  1. 임시 데이터 폴더에 데모 서버(OPEN_TOSS_DEMO=1)를 띄운다. 서버가 가짜 원장을 채운다.
 //  2. 에이전트가 쓰는 것과 같은 도구로 거래를 분류하고 대시보드·알림·루틴·목표를 만든다.
 //  3. 준비된 답변의 숫자를 같은 도구(시뮬레이션, 조회)로 계산해 글에 넣는다.
+//     "돈이 필요할 때" 답변만은 웹에서 찾은 금리 대신 여기 적어 둔 예시 후보를 쓰고, 답에 예시라고 밝힌다.
 //  4. 화면이 부르는 조회 경로를 그대로 불러 답을 모은다.
 //  5. 이 컴퓨터에만 맞는 값(토큰, 경로, 기기 목록, 수집 상태)을 빼고 파일로 쓴다.
 // 은행이나 AI에는 접속하지 않는다. 시계를 고정해서 언제 어디서 만들어도 같은 내용이 나온다.
@@ -13,7 +14,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { DemoBoard, DemoCardUsage, DemoFixtures, DemoGoal, DemoOverview, DemoScript, DemoTxn } from "../web/src/static-demo/backend.ts";
+import type { Candidate, planBorrowing } from "../src/core/borrow.ts";
+import type { DemoBoard, DemoCardUsage, DemoFixtures, DemoGoal, DemoOverview, DemoScript, DemoStep, DemoTxn } from "../web/src/static-demo/backend.ts";
 import { won, wonShort } from "../web/src/static-demo/format.ts";
 import { SUGGESTIONS } from "../web/src/suggestions.ts";
 
@@ -37,6 +39,8 @@ process.on("exit", () => rmSync(DATA, { recursive: true, force: true }));
 const PORT = await freePort();
 Object.assign(process.env, { TZ: "Asia/Seoul", OPEN_TOSS_DATA: DATA, OPEN_TOSS_DEMO: "1", OPEN_TOSS_COLLECT: "off", OPEN_TOSS_PORT: String(PORT), OPEN_TOSS_HOST: "127.0.0.1" });
 delete process.env.OPEN_TOSS_ALLOW_PUBLIC;
+// 웹 조사를 환경 변수로 꺼 둔 컴퓨터에서 만들어도 데모의 설정 화면은 같게 나온다.
+delete process.env.OPEN_TOSS_WEB;
 
 /** 가짜 데이터의 "지금": 한국 시각 2026년 12월 6일 09:00. 데모 원장의 마지막 거래 다음 날이다. */
 const NOW = Date.parse("2026-12-06T00:00:00Z");
@@ -60,7 +64,7 @@ const { all, get, readQuery } = await import("../src/core/db.ts");
 const ledger = await import("../src/core/ledger.ts");
 const boards = await import("../src/core/boards.ts");
 const runs = await import("../src/agent/runs.ts");
-const { TOOLS } = await import("../src/agent/tools.ts");
+const { TOOLS, toolStep } = await import("../src/agent/tools.ts");
 const { settings } = await import("../src/server/settings.ts");
 
 const fail = (message: string): never => { throw new Error(`정적 데모 데이터를 만들지 못했습니다: ${message}`); };
@@ -180,6 +184,9 @@ const duration = (months: number) => (months >= 12 ? `${Math.floor(months / 12)}
 const scripts: DemoScript[] = [];
 const questions = SUGGESTIONS.map(([, text]) => text);
 const script = (index: number, s: Omit<DemoScript, "question">) => scripts.push({ question: questions[index] ?? fail("추천 질문이 모자랍니다."), ...s });
+/** 도구 단계 하나. 진행 표시에 쓸 말과 옆에 보여 줄 내용은 실제 서버와 같은 함수로 정한다. */
+const step = (name: string, input?: Record<string, unknown>): DemoStep => (TOOLS.some((t) => t.name === name) ? { name, ...toolStep(name, input) } : fail(`없는 도구 ${name}`));
+const steps = (...names: string[]) => names.map((name) => step(name));
 /** 사용자가 알려 준 것으로 치는 개인 정보 (데모 원장에 들어 있다). */
 const profile = {
   creditScore: Number(base.profile.credit_score), annualIncome: Number(base.profile.annual_income),
@@ -202,7 +209,7 @@ const loanPay = base.monthlyLoanPayments;
   const waiting = get<{ n: number; amount: number }>(`SELECT COUNT(*) AS n, COALESCE(SUM(spend), 0) AS amount FROM v_spending WHERE month = ? AND category_source = 'pending'`, month)!;
   const diff = thisMonth.spend - prevSame;
   script(0, {
-    id: "spending", keywords: [["소비", "분석"], ["지출", "분석"], ["이번 달", "얼마"]], tools: ["finance_overview", "query_data"],
+    id: "spending", keywords: [["소비", "분석"], ["지출", "분석"], ["이번 달", "얼마"]], tools: steps("finance_overview", "query_data"),
     facts: { spend: thisMonth.spend, prevSame, diff: Math.abs(diff), top1: groups[0].amount, top2: groups[1].amount, top3: groups[2].amount, card: overview.cardUsage.total, biggest: biggest.spend, waitingCount: waiting.n, waiting: waiting.amount, prevTotal },
     text: [
       `${monthNo}월은 ${through}일까지 **${won(thisMonth.spend)}**을 썼어요. 지난달 같은 기간(${won(prevSame)})보다 ${won(Math.abs(diff))} ${diff > 0 ? "많아요" : "적어요"}.`,
@@ -225,7 +232,7 @@ const loanPay = base.monthlyLoanPayments;
   const cut = 300_000;
   const lean = (await tool<Runway>("simulate_runway", { monthlyExpense: run.assumptions.monthlyExpense - cut })).months ?? fail("줄인 생존 기간이 끝없이 나옵니다.");
   script(1, {
-    id: "runway", keywords: [["퇴사"], ["몇 년", "생활"], ["얼마나", "버"]], tools: ["finance_overview", "simulate_runway"],
+    id: "runway", keywords: [["퇴사"], ["몇 년", "생활"], ["얼마나", "버"]], tools: steps("finance_overview", "simulate_runway"),
     facts: { months, leanMonths: lean, liquid: run.assumptions.liquidAssets, cash: base.cash, investments: base.investments, spend: base.avgMonthlySpend, loanPayment: loanPay, expense: run.assumptions.monthlyExpense, cut },
     text: [
       `지금 퇴사하면 약 **${duration(months)}** 동안 생활할 수 있어요.`,
@@ -277,7 +284,7 @@ let goal: DemoGoal;
   // 목표는 답변을 받은 뒤에 생기는 것으로 보여 주려고, 처음 화면에서는 뺀다.
   await api(`/goals/${saved.id}`, "DELETE");
   script(2, {
-    id: "home", keywords: [["아파트"], ["집", "사고"], ["내 집"]], tools: ["finance_overview", "get_profile", "simulate_home_purchase", "save_goal"], effect: "save_goal",
+    id: "home", keywords: [["아파트"], ["집", "사고"], ["내 집"]], tools: steps("finance_overview", "get_profile", "simulate_home_purchase", "save_goal"), effect: "save_goal",
     facts: { price: PRICE, gap: home.equityGap, maxLoan: home.maxLoan, equityNeeded: home.equityNeeded, networth: a.currentAssets, monthlySaving: a.monthlySaving, projected: home.projectedEquity, required: home.requiredMonthlySaving, additional: home.additionalMonthlySavingNeeded, reachable, annualIncome: a.annualIncome, loanPayment: loanPay },
     text: [
       `지금 속도로는 ${YEARS}년 안에 ${wonShort(PRICE)} 아파트를 사기 어려워요. 내 돈이 **${wonShort(home.equityGap)}** 모자라요.`,
@@ -306,7 +313,7 @@ let goal: DemoGoal;
   const pace = async (monthly: number) => (await tool<Goal>("simulate_goal", { targetAmount: MILESTONE, months: 60, currentAssets: base.investments, monthlySaving: monthly })).monthsAtCurrentPace ?? fail("1억에 닿지 않습니다.");
   const fast = await pace(TARGET), slow = await pace(investing);
   script(3, {
-    id: "invest", keywords: [["투자", "100만"], ["매달", "투자"], ["저축", "계획"]], tools: ["finance_overview", "query_data", "simulate_goal"],
+    id: "invest", keywords: [["투자", "100만"], ["매달", "투자"], ["저축", "계획"]], tools: steps("finance_overview", "query_data", "simulate_goal"),
     facts: { target: TARGET, investing, more, income: base.avgMonthlyIncome, spend: base.avgMonthlySpend, surplus, saving, free, leftover: free - more, investments: base.investments, fastMonths: fast, slowMonths: slow },
     text: [
       `지금 흐름이면 생활비를 줄이지 않아도 매달 ${wonShort(TARGET)} 투자가 돼요. 증권 계좌로 보내는 돈을 ${wonShort(investing)}에서 **${wonShort(TARGET)}**으로 늘리면 돼요.`,
@@ -325,7 +332,7 @@ let goal: DemoGoal;
 {
   const withSide = await affordable(SIDE), withDouble = await affordable(SIDE * 2);
   script(4, {
-    id: "income", keywords: [["부업"], ["추가", "소득"], ["소득", "늘"]], tools: ["list_goals", "get_profile", "simulate_home_purchase"],
+    id: "income", keywords: [["부업"], ["추가", "소득"], ["소득", "늘"]], tools: steps("list_goals", "get_profile", "simulate_home_purchase"),
     facts: { additional: home.additionalMonthlySavingNeeded, reachable, side: SIDE, withSide, withDouble },
     text: [
       `${YEARS}년 안에 ${wonShort(PRICE)} 아파트를 사려면 지금보다 매달 **${wonShort(home.additionalMonthlySavingNeeded)}**이 더 필요해요. 부업만으로 채우기는 어려운 금액이라, 부업은 살 수 있는 집값을 올리는 데 쓰는 편이 맞아요.`,
@@ -343,6 +350,81 @@ let goal: DemoGoal;
       "3. 작은 앱이나 서비스 만들기: 돈이 되기까지 오래 걸리지만 시간이 묶이지 않아요. 첫 주에는 내가 겪는 불편 하나를 골라 화면 한 장을 그려요.",
       "",
       "하는 일과 쓸 수 있는 시간을 알려 주시면 더 좁혀 드릴게요. 추가 소득은 세금을 뺀 금액으로 봤고, 수익은 보장되지 않아요.",
+    ].join("\n"),
+  });
+}
+// (6) 돈이 필요할 때
+// 실제 앱은 웹 조사로 지금 나와 있는 상품과 금리를 찾아 후보로 넘긴다. 정적 데모는 웹을 볼 수 없으므로
+// 아래 예시 후보를 쓴다. 실제 상품이나 지금의 시장 금리가 아니며, 출처 칸과 답변 글에 예시라고 적는다.
+const NEED = 30_000_000, TERM = 36;
+const EXAMPLE = { title: "데모용 예시 금리 (실제 상품 아님)", url: "", asOf: ledger.today() };
+const LOAN_EXAMPLES: Candidate[] = [
+  { name: "예시 은행 예·적금 담보대출", kind: "deposit_secured", lenderTier: "bank", rateMin: 0.042, rateMax: 0.047, termMonths: TERM, repayment: "interestOnly", collateralRatio: 0.95, source: EXAMPLE },
+  { name: "예시 보험사 보험계약대출", kind: "insurance_policy", lenderTier: "insurer", rateMin: 0.048, rateMax: 0.065, termMonths: TERM, repayment: "interestOnly", collateralRatio: 0.8, source: EXAMPLE },
+  { name: "예시 은행 직장인 신용대출", kind: "bank_credit", lenderTier: "bank", rateMin: 0.051, rateMax: 0.069, termMonths: TERM, repayment: "amortizing", source: EXAMPLE },
+  { name: "예시 은행 마이너스통장", kind: "overdraft", lenderTier: "bank", rateMin: 0.056, rateMax: 0.074, maxAmount: 10_000_000, termMonths: TERM, repayment: "interestOnly", source: EXAMPLE },
+  // 비교용: 전부 카드론으로 빌리면 이자가 얼마나 되는지 보여 준다.
+  { name: "예시 카드사 카드론", kind: "card_loan", lenderTier: "card", rateMin: 0.125, rateMax: 0.179, termMonths: TERM, repayment: "amortizing", source: EXAMPLE },
+];
+{
+  type Plan = ReturnType<typeof planBorrowing>;
+  type Snapshot = { collateral: { deposits: { name: string; balance: number }[]; depositBalance: number | null; insuranceSurrenderValue: number | null }; missing: string[] };
+  type Borrowing = Pick<Plan, "debtService" | "dsr" | "route" | "candidates" | "rules"> & { inputs: { annualIncome: number | null; creditScore: number | null } };
+  const snapshot = await tool<Snapshot>("borrowing_snapshot");
+  if (snapshot.missing.length) fail(`대출 계산에 모자란 값이 있습니다: ${snapshot.missing.join(" / ")}`);
+  const plan = await tool<Borrowing>("simulate_borrowing", { amount: NEED, candidates: LOAN_EXAMPLES });
+  const { route, debtService: debt } = plan;
+  const path = route.steps;
+  const deposit = snapshot.collateral.depositBalance ?? fail("담보로 쓸 예·적금이 없습니다."), insurance = snapshot.collateral.insuranceSurrenderValue ?? fail("보험 해지환급금이 없습니다.");
+  const example = (kind: Candidate["kind"]) => LOAN_EXAMPLES.find((c) => c.kind === kind) ?? fail(`예시 후보에 ${kind}가 없습니다.`);
+  const unused = plan.candidates.filter((c) => !path.some((s) => s.name === c.name));
+  const card = unused.find((c) => c.kind === "card_loan") ?? fail("카드론이 경로에 들어갔습니다. 답변 글을 고쳐 주세요.");
+  const cap = plan.rules.find((r) => r.key === "dsrCapBank") ?? fail("은행 DSR 한도 규칙이 없습니다.");
+  const interestOnly = path.filter((s) => s.repayment === "interestOnly");
+  const dsrBefore = debt.dsr ?? fail("연소득을 몰라 DSR이 계산되지 않았습니다."), dsrAfter = route.dsrAfter ?? fail("받은 뒤의 DSR이 계산되지 않았습니다.");
+  const cardInterest = card.totalInterest ?? fail("카드론의 이자가 계산되지 않았습니다.");
+  // 아래 글은 필요한 금액이 모두 채워지고, 예·적금 담보대출과 보험계약대출이 이자만 내는 방식으로 경로에 들어가는 경우에 맞춰 썼다.
+  // 예시나 원장이 바뀌어 달라지면 여기서 멈추므로, 그때 글도 함께 고친다.
+  if (route.uncovered || path.length < 2 || !interestOnly.length || route.atMaturity.min !== route.atMaturity.max || card.usableAmount !== NEED
+    || plan.inputs.annualIncome !== profile.annualIncome || plan.inputs.creditScore !== profile.creditScore
+    || !path.some((s) => s.kind === "deposit_secured") || !path.some((s) => s.kind === "insurance_policy")) {
+    fail("대출 경로가 답변 글의 전제와 다릅니다. 답변 글을 고쳐 주세요.");
+  }
+  const years = duration(TERM);
+  const rate = (r: { min: number; max: number }) => `연 ${pct(r.min)}~${pct(r.max)}`;
+  const range = (r: { min: number; max: number }) => (r.min === r.max ? won(r.min) : `${won(r.min)}~${won(r.max)}`);
+  script(5, {
+    id: "borrow", keywords: [["빌리"], ["대출"], ["돈", "필요"]],
+    tools: [
+      step("borrowing_snapshot"),
+      step("web_search", { engine: "naver", query: "직장인 신용대출 금리 비교공시" }),
+      // 실제 앱은 검색 결과에 나온 공시 페이지를 읽는다. 데모는 아무 곳도 읽지 않으므로 예시용 주소의 이름을 보여 준다.
+      step("web_read", { url: "https://example.com/" }),
+      step("simulate_borrowing"),
+    ],
+    facts: {
+      need: NEED, covered: route.covered,
+      ...Object.fromEntries(path.flatMap((s) => [[`amount${s.order}`, s.amount], [`payMin${s.order}`, s.monthlyPayment.min], [`payMax${s.order}`, s.monthlyPayment.max]])),
+      monthlyMin: route.monthlyPayment.min, monthlyMax: route.monthlyPayment.max, interestMin: route.totalInterest.min, interestMax: route.totalInterest.max, atMaturity: route.atMaturity.max,
+      existingPayment: debt.monthlyRepayment, dsrBefore, dsrAfter, dsrCap: plan.dsr.capBank,
+      cardInterestMin: cardInterest.min, cardInterestMax: cardInterest.max,
+      annualIncome: profile.annualIncome, creditScore: profile.creditScore, deposit, insurance,
+    },
+    text: [
+      `${wonShort(NEED)}은 **${path.map((s) => s.kindLabel).join(" → ")}** 순서로 빌리는 것이 계산상 비용이 가장 낮아요.`,
+      "",
+      ...path.map((s) => `${s.order}. ${s.kindLabel} **${wonShort(s.amount)}**: ${rate(s.rate)}, ${s.repayment === "amortizing" ? `${years} 원리금균등으로 매달` : "매달 이자만"} ${range(s.monthlyPayment)}`),
+      "",
+      `- 매달 내는 돈은 모두 ${range(route.monthlyPayment)}, ${years} 동안의 이자는 ${range(route.totalInterest)}이에요.`,
+      `- ${interestOnly.map((s) => s.kindLabel).join("과 ")}은 이자만 내다가 ${years} 뒤 원금 ${wonShort(route.atMaturity.max)}을 한꺼번에 갚아야 해요.`,
+      `- 지금 갚는 대출(월 ${won(debt.monthlyRepayment)})까지 더한 DSR은 ${pct(dsrBefore)}에서 ${pct(dsrAfter)}로 올라요. 은행 한도는 ${pct(plan.dsr.capBank)}예요(${cap.asOf}에 확인한 값).`,
+      `- ${unused.map((c) => `${c.kindLabel}(${rate(c.rate)})`).join("과 ")}은 금리가 더 높아 넣지 않았어요. ${card.kindLabel}으로 전부 빌리면 이자가 ${range(cardInterest)}으로 늘고, 신용점수에도 불리할 수 있어요.`,
+      "",
+      `가정: 세전 연소득 ${wonShort(profile.annualIncome)}, 신용점수 ${profile.creditScore}점, ${profile.employmentType}(알려 주신 값). ${snapshot.collateral.deposits.map((d) => d.name).join("·")} 통장 ${wonShort(deposit)}의 ${pct(example("deposit_secured").collateralRatio ?? 1)}, 보험 해지환급금 ${wonShort(insurance)}의 ${pct(example("insurance_policy").collateralRatio ?? 1)}까지 빌릴 수 있고 모두 ${years} 동안 쓴다고 봤어요.`,
+      "",
+      "이 데모는 실제로 웹을 찾아보지 않아요. 위 금리와 담보 비율은 **데모용 예시**이고, 설치한 앱은 지금 금리를 웹에서 찾아 출처와 기준일을 함께 적어요.",
+      "",
+      "실제 금리와 한도는 각 금융사의 심사로 정해지니, 받기 전에 금융사 앱에서 중도상환수수료와 함께 직접 확인하세요. 이 답은 금융 자문이 아니고, open-toss는 대출을 신청하지 않아요.",
     ].join("\n"),
   });
 }
@@ -398,7 +480,7 @@ const fixtures: DemoFixtures = {
   // 폰 연결과 자동 실행은 이 컴퓨터의 네트워크·설정을 드러내므로 묻지 않고 꺼진 상태로 둔다.
   phone: { access: false, hostPinned: false, tailscale: false, endpoints: [], devices: [], offer: null },
   autostart: { supported: false, enabled: false, managed: false },
-  demo: { classify: held, goal, scripts, profile, fallback },
+  demo: { classify: held, goal, scripts, profile, borrowing: { amount: NEED, candidates: LOAN_EXAMPLES }, fallback },
 };
 const session = await api<DemoFixtures["session"]>("/session");
 if (session.role !== "owner" || session.mode !== "demo" || state.mode !== "demo") fail("데모 서버가 아닙니다.");
