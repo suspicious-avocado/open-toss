@@ -12,6 +12,7 @@ import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultChromePath } from "../connectors/chrome-path.ts";
 import { fence, IGNORE_EMBEDDED } from "../core/untrusted.ts";
+import { openInstalledChrome } from "./browser.ts";
 
 export type SearchEngine = "naver" | "google";
 export type SearchResult = { title: string; url: string; snippet: string };
@@ -171,95 +172,32 @@ export function startGuardProxy(guard: HostGuard): Promise<GuardProxy> {
 /**
  * 이 컴퓨터의 Chrome을 새 임시 프로필로 띄운다. 사용자의 Chrome 프로필·쿠키·로그인은 쓰지 않는다.
  * 닫을 때 임시 프로필을 지운다. OPEN_TOSS_WEB_HEADED=1이면 창을 보여 준다(문제 확인용).
+ * 네이버 부동산은 자동 조종 표시가 켜진 브라우저를 404로 넘기므로, Playwright로 붙잡지 않고 Chrome을 그대로 띄운다.
  */
 export async function launchChrome(options: { resolve?: Resolver; headless?: boolean; onProfile?: (dir: string) => void } = {}): Promise<WebBrowser> {
-  const { chromium } = await import("playwright-core");
   const resolve = options.resolve ?? systemResolve;
   const proxy = await startGuardProxy(async (host) => (await publicAddresses(host, resolve))[0]);
   const profile = mkdtempSync(join(tmpdir(), "open-toss-web-"));
   options.onProfile?.(profile);
-  const removeProfile = () => { try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* 다음 정리 때 지워진다 */ } };
+  const removeProfile = () => { try { rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch { /* 다음 정리 때 지워진다 */ } };
+  let cleaned = false;
   const cleanup = async () => {
-    process.off("exit", removeProfile);
-    await proxy.close().catch(() => {});
+    if (cleaned) return;
+    cleaned = true;
     removeProfile();
+    await proxy.close().catch(() => {});
   };
-  let context: import("playwright-core").BrowserContext;
-  try {
-    context = await chromium.launchPersistentContext(profile, {
-      executablePath: defaultChromePath(),
-      headless: options.headless ?? process.env.OPEN_TOSS_WEB_HEADED !== "1",
-      // 낯선 페이지를 여는 브라우저이므로 Chrome의 샌드박스를 켠 채로 둔다.
-      chromiumSandbox: true,
-      proxy: { server: `http://127.0.0.1:${proxy.port}`, bypass: "<-loopback>" },
-      acceptDownloads: false,
-      serviceWorkers: "block",
-      locale: "ko-KR",
-      timezoneId: "Asia/Seoul",
-      viewport: { width: 1280, height: 900 },
-      args: [
-        "--lang=ko-KR", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-quic",
-        // 프록시를 지나지 않는 연결(WebRTC)로 내부망을 더듬지 못하게 한다.
-        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-      ],
-    });
-  } catch (e) {
-    await cleanup();
-    throw new Error(`Chrome을 띄우지 못했습니다. Chrome이 깔려 있는지 확인해 주세요. (${(e as Error).message.split("\n")[0].slice(0, 200)})`);
-  }
-  // 답하는 중에 서버가 꺼져도 임시 프로필이 남지 않게 한다 (브라우저는 Playwright가 먼저 끈다).
-  process.once("exit", removeProfile);
-  const page = context.pages()[0] ?? await context.newPage();
-  // 읽기만 한다: 알림창은 닫고, 새로 뜨는 창은 닫고, 내려받기는 취소하고, 그림·영상·글꼴은 받지 않는다.
-  // 페이지가 스스로 양식을 제출해 다른 화면으로 넘어가려는 것(GET이 아닌 화면 이동)도 막는다.
-  page.on("dialog", (dialog) => { void dialog.dismiss().catch(() => {}); });
-  page.on("download", (download) => { void download.cancel().catch(() => {}); });
-  context.on("page", (other) => { if (other !== page) void other.close().catch(() => {}); });
-  await context.route("**/*", (route) => {
-    const request = route.request();
-    const blocked = ["image", "media", "font"].includes(request.resourceType()) || (request.isNavigationRequest() && request.method() !== "GET");
-    return blocked ? route.abort() : route.continue();
+  return openInstalledChrome({
+    executable: defaultChromePath(),
+    profile,
+    proxyPort: proxy.port,
+    headless: options.headless ?? process.env.OPEN_TOSS_WEB_HEADED !== "1",
+    maxHtml: MAX_HTML,
+    refused: () => proxy.refused,
+    refuseHost,
+    refuseDownload: () => new WebRefusal("파일을 내려받는 주소는 열지 않습니다. 웹 페이지 주소만 읽을 수 있습니다."),
+    cleanup,
   });
-
-  let closed = false;
-  return {
-    async load(url, timeoutMs) {
-      const refusedBefore = proxy.refused.length;
-      let response: import("playwright-core").Response | null;
-      try {
-        response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
-      } catch (e) {
-        const message = (e as Error).message;
-        if (proxy.refused.length > refusedBefore) throw refuseHost(proxy.refused.at(-1)!);
-        if (/Download is starting/i.test(message)) throw new WebRefusal("파일을 내려받는 주소는 열지 않습니다. 웹 페이지 주소만 읽을 수 있습니다.");
-        if (/Timeout/i.test(message)) throw new Error(`${Math.round(timeoutMs / 1000)}초 안에 열리지 않아 그만두었습니다.`);
-        throw new Error(`페이지를 열지 못했습니다 (${message.split("\n")[0].slice(0, 160)}).`);
-      }
-      // 화면이 스크립트로 채워지는 페이지를 잠깐 기다린다.
-      await page.waitForLoadState("networkidle", { timeout: Math.min(3_000, timeoutMs) }).catch(() => {});
-      const hops: string[] = [];
-      for (let r = response?.request() ?? null; r; r = r.redirectedFrom()) hops.unshift(r.url());
-      const final = page.url();
-      if (hops.at(-1) !== final) hops.push(final);
-      // 첫 주소가 막힌 http 주소로 넘어간 경우: 프록시가 막았다는 답(403)이 화면으로 온다.
-      const refusedNow = proxy.refused.slice(refusedBefore);
-      if (hops.some((hop) => { try { return refusedNow.includes(bareHost(new URL(hop).hostname)); } catch { return false; } })) throw refuseHost(refusedNow.at(-1)!);
-      try {
-        return { url: final, hops, status: response?.status() ?? null, title: (await page.title()).slice(0, 300), html: (await page.content()).slice(0, MAX_HTML) };
-      } catch {
-        throw new Error("페이지 내용을 읽지 못했습니다.");
-      } finally {
-        // 다 읽은 페이지의 스크립트가 계속 돌지 않게 빈 화면으로 바꿔 둔다.
-        await page.goto("about:blank", { timeout: 5_000 }).catch(() => {});
-      }
-    },
-    async close() {
-      if (closed) return;
-      closed = true;
-      await context.close().catch(() => {});
-      await cleanup();
-    },
-  };
 }
 
 // ── 검색어와 주소 다듬기 ─────────────────────────────────────────────────
@@ -353,8 +291,8 @@ const SEARCH_URL: Record<SearchEngine, (query: string) => string> = {
   naver: (q) => `https://search.naver.com/search.naver?where=web&query=${encodeURIComponent(q)}`,
   google: (q) => `https://www.google.com/search?hl=ko&gl=kr&q=${encodeURIComponent(q)}`,
 };
-/** 검색 엔진 자신의 화면·광고·로그인으로 가는 링크인지. 결과에서 뺀다. 네이버는 글이 실리는 곳(블로그·카페·지식iN 등)만 남긴다. */
-const NAVER_CONTENT = /^(m\.)?(blog|cafe|kin|post|terms|in|finance|stock)\.naver\.com$/;
+/** 검색 엔진 자신의 화면·광고·로그인으로 가는 링크인지. 결과에서 뺀다. 네이버는 글이 실리는 곳(블로그·카페·지식iN 등)과 부동산 화면(매물·시세)만 남긴다. */
+const NAVER_CONTENT = /^(?:(?:m|fin|new)\.)?land\.naver\.com$|^(m\.)?(blog|cafe|kin|post|terms|in|finance|stock)\.naver\.com$/;
 const GOOGLE_OWN = /(^|\.)google\.[a-z.]+$|(^|\.)(gstatic\.com|googleusercontent\.com|googleadservices\.com|doubleclick\.net|youtube\.com)$/;
 const engineOwn = (engine: SearchEngine, host: string) =>
   engine === "naver" ? /(^|\.)(naver\.com|naver\.net|navercorp\.com|pstatic\.net)$/.test(host) && !NAVER_CONTENT.test(host) : GOOGLE_OWN.test(host);

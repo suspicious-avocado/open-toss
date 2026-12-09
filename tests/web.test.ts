@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import { connect } from "node:net";
 import { IGNORE_EMBEDDED } from "../src/core/untrusted.ts";
+import { browserLaunchArgs, normalChromeUserAgent } from "../src/agent/browser.ts";
 import {
   checkDestination, cleanQuery, createWebResearch, extractText, isBotWall, isPublicAddress, parseSearchResults, publicAddresses,
   startGuardProxy, urlsIn, WEB_LIMITS, WebRefusal, wrapWebContent, type PageSnapshot, type WebLimits,
@@ -84,6 +85,9 @@ test("검색 결과 읽기: 결과 영역에서 바깥으로 가는 링크만 �
     { title: "신용대출 금리 공시", url: "https://rates.example.org/credit?a=1", snippet: "구간별 평균 금리를 볼 수 있습니다. 기준일은 매월 말입니다." },
   ]);
   assert.deepEqual(parseSearchResults("naver", "<html><body>결과 없음</body></html>"), []);
+  // 네이버 부동산 단지는 매물·시세를 읽는 대상이라 남기고, 메일·로그인 같은 네이버 자신의 화면은 뺀다.
+  const land = parseSearchResults("naver", `<html><body><div id="main_pack"><a href="https://fin.land.naver.com/complexes/1">킨텍스휴먼빌 매물 시세</a><a href="https://mail.naver.com/">메일</a></div></body></html>`);
+  assert.deepEqual(land.map((item) => item.url), ["https://fin.land.naver.com/complexes/1"]);
 });
 
 test("출처 확인: 이번 대화의 검색 결과에 나온 주소와 사용자가 직접 적은 주소만 읽는다", async () => {
@@ -344,4 +348,26 @@ test("거르는 프록시: 내부 주소로 가는 연결은 내보내지 않고
   assert.equal(hits, 1);
   await open.close();
   await new Promise<void>((r) => { target.close(() => r()); target.closeAllConnections(); });
+});
+
+test("Chrome은 자동 조종 표시 없이 띄운다. 창이 없을 때만 일반 Chrome 사용자 에이전트를 붙인다", () => {
+  const headed = browserLaunchArgs({ profile: "profile-dir", proxyPort: 9, headless: false, url: "about:blank" });
+  assert.ok(headed.includes("--disable-blink-features=AutomationControlled"));
+  assert.ok(headed.includes("--remote-debugging-port=0"));
+  assert.ok(headed.includes("--proxy-server=http://127.0.0.1:9"));
+  assert.ok(headed.includes("--proxy-bypass-list=<-loopback>"));
+  assert.equal(headed.includes("--headless=new"), false);
+  assert.equal(headed.includes("--enable-automation"), false);
+  assert.equal(headed.some((arg) => arg.startsWith("--user-agent=")), false);
+  assert.equal(headed.at(-1), "about:blank");
+  const agent = normalChromeUserAgent("darwin", "Google Chrome 158.0.8127.109");
+  assert.equal(agent, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36");
+  assert.equal(agent?.includes("Headless"), false);
+  assert.match(normalChromeUserAgent("win32", "Chromium 120.0.1") ?? "", /Windows NT 10\.0.*Chrome\/120\.0\.0\.0/);
+  assert.match(normalChromeUserAgent("linux", "Google Chrome 121.0.0") ?? "", /Linux x86_64/);
+  assert.equal(normalChromeUserAgent("darwin", "unknown"), null);
+  const headless = browserLaunchArgs({ profile: "profile-dir", proxyPort: 9, headless: true, userAgent: agent, url: "https://fin.land.naver.com/" });
+  assert.ok(headless.includes("--headless=new"));
+  assert.ok(headless.includes(`--user-agent=${agent}`));
+  assert.equal(headless.includes("--enable-automation"), false);
 });
