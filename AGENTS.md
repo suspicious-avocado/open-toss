@@ -23,6 +23,8 @@
 - 수집기(`src/collect`, `src/connectors/ibk-openbank`, `src/connectors/hyundai-card`)는 로그인을 한 실행 안에서 기관마다 한 번만 시도하고 계좌·카드 번호 전체를 저장하지 않습니다. 그 동작을 바꿀 때는 테스트를 함께 추가하고, README의 수집 절도 고칩니다.
 - 폰 연결(`src/server/devices.ts`, `src/server/network.ts`, `main.ts`의 수신 주소·권한)을 바꿀 때는 `tests/phone.test.ts`에 테스트를 더하고 README의 ‘폰에서 쓰기’ 절도 고칩니다. 기본 수신 주소를 넓히거나 연결된 기기의 권한을 늘리는 변경은 그 이유를 README에 적습니다.
 - 에이전트 실행(`src/server/chat.ts`, `src/agent/jobs.ts`, `src/agent/runs.ts`)을 바꿀 때는 `tests/agent.test.ts`의 가짜 엔진으로 테스트를 더합니다. 엔진마다 다른 동작은 엔진 이름으로 가르지 말고 `ENGINES` 표에 값을 둡니다. 백그라운드 작업에 도구를 더 열어 줄 때는 README의 안전장치 절도 고칩니다.
+- Windows·macOS·Linux에서 같은 명령으로 돌아야 합니다. npm 스크립트에 셸 문법(`이름=값 명령`)을 쓰지 않고, 운영체제마다 다른 동작은 운영체제를 인자로 받게 만들어 `tests/platform.test.ts`에서 세 운영체제를 모두 확인합니다. 바깥 명령은 `src/core/command.ts`의 실행기로 부릅니다.
+- 비밀 값(인증서 비밀번호 등)은 `src/core/secrets.ts`로만 저장하고 꺼냅니다. 명령 인자, 로그, 오류 글에 싣지 않습니다. 바꿀 때는 `tests/secrets.test.ts`에 테스트를 더하고 README의 ‘인증서 비밀번호’ 절도 고칩니다.
 - 주석과 사용자에게 보이는 글은 한국어로 씁니다.
 
 ## 디자인 원칙

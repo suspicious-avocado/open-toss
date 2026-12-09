@@ -31,7 +31,7 @@
 
 ## 바로 체험하기 (은행 접속 없음)
 
-Node.js 24 이상이 필요합니다.
+Node.js 24 이상이 필요합니다. macOS, Windows, Linux에서 같은 명령으로 돕니다. Windows에서 따로 알아 둘 것은 [Windows에서 쓰기](#windows에서-쓰기)에 있습니다.
 
 ```bash
 npm install
@@ -39,7 +39,7 @@ npm run build
 npm run demo
 ```
 
-터미널에 나온 `http://localhost:8787/?token=…` 주소를 엽니다. 데모 모드는 가짜 데이터로 분석·대시보드·목표를 보여 줍니다.
+터미널에 나온 `http://localhost:8787/?token=…` 주소를 엽니다. 데모 모드는 가짜 데이터로 분석·대시보드·목표를 보여 줍니다. 가짜 데이터는 `./data/demo`에 따로 둡니다(`OPEN_TOSS_DATA`를 정했다면 그 폴더이고, 실제 데이터가 든 폴더면 켜지 않습니다).
 AI는 실제 구독을 쓰므로 `claude` 또는 `codex login`으로 로그인되어 있어야 합니다.
 
 ## 자동 수집
@@ -48,22 +48,75 @@ AI는 실제 구독을 쓰므로 `claude` 또는 `codex login`으로 로그인�
 
 현대카드에서 읽은 금액은 사용 내역입니다. 카드 계좌의 잔액은 0으로 두어 현금에 넣지 않습니다. 나중에 통장에서 카드 결제대금이 빠지면, 그 출금은 이체(카드대금)로 분류해야 소비가 두 번 잡히지 않습니다. 이미 쌓인 통장 거래를 수집기가 다시 분류하지는 않습니다.
 
-1. **인증서** — 기업은행 인터넷뱅킹에서 공동인증서를 등록합니다. 이 컴퓨터의 `~/.open-toss/ibk-npki/`에 `signCert.der`와 `signPri.key`를 두고, 비밀번호는 `~/.open-toss/ibk-cert.json`에 둡니다. 세 파일 모두 소유자만 읽을 수 있어야 합니다.
+1. **인증서** — 기업은행 인터넷뱅킹에서 공동인증서를 등록합니다. 이 컴퓨터의 `~/.open-toss/ibk-npki/`에 `signCert.der`와 `signPri.key`를 둡니다. 두 파일은 소유자만 읽을 수 있어야 합니다. 비밀번호는 파일에 적지 않고 `npm run secret -- set ibk-cert`로 운영체제의 비밀 저장소에 넣습니다.
 2. **점검** — `npm run collect:ibk -- --check`는 로그인하지 않고 기업은행과 현대카드의 로그인 화면 구조만 확인합니다.
 3. **실행** — `npm start`를 켜 두면 인증서가 있을 때 3시간마다 최근 3일을 수집합니다. 기업은행을 먼저 읽고, 이어서 현대카드를 읽습니다. 지금 한 번만 돌리려면 `npm run collect:ibk`를 실행합니다. 기간을 메울 때는 `--from YYYYMMDD --to YYYYMMDD`를 줍니다. 기업은행은 한 번에 최대 184일, 현대카드는 최대 93일입니다.
 4. **예약** — 서버를 계속 켜 두지 않을 때만, 사용자 예약 작업에서 작업 디렉터리를 저장소로 하고 `node`의 절대 경로에 `scripts/collect-ibk.ts`를 인자로 둡니다. 서버의 자동 수집과 예약 작업을 같이 켜 두면 잠금이 겹친 실행을 건너뛰지만, 둘 다 켜지 않는 편이 낫습니다. 앱에서 `OPEN_TOSS_DATA`를 지정했다면 예약 작업에도 같은 디렉터리를 지정하세요.
+
+macOS와 Linux에서는 이렇게 합니다. Windows는 [Windows에서 쓰기](#windows에서-쓰기)의 명령을 씁니다.
 
 ```sh
 mkdir -p ~/.open-toss/ibk-npki
 chmod 700 ~/.open-toss ~/.open-toss/ibk-npki
 # signCert.der 와 signPri.key 를 ~/.open-toss/ibk-npki/ 에 복사한 뒤
 chmod 600 ~/.open-toss/ibk-npki/signCert.der ~/.open-toss/ibk-npki/signPri.key
-(umask 077 && printf '%s\n' '{"password":"공동인증서 비밀번호"}' > ~/.open-toss/ibk-cert.json)
+npm run secret -- set ibk-cert   # 비밀번호를 묻습니다. 친 글자는 화면에 보이지 않습니다
 ```
 
-환경 변수 `OPEN_TOSS_IBK_SIGN_CERT_DER`, `OPEN_TOSS_IBK_SIGN_PRI_KEY`, `OPEN_TOSS_IBK_CERT_PASSWORD`가 모두 있으면 파일 대신 그 값을 씁니다. 인증서 둘은 base64입니다. 비밀번호와 인증서 내용은 로그·DB에 남기지 않습니다.
+### 인증서 비밀번호
+
+비밀번호는 운영체제가 지키는 저장소에 둡니다.
+
+| 운영체제 | 두는 곳 |
+| --- | --- |
+| macOS | 키체인 (서비스 `open-toss`, 계정 `ibk-cert`) |
+| Windows | 지금 로그인한 사용자만 풀 수 있는 암호문(DPAPI). 암호문 파일은 `%USERPROFILE%\.open-toss\secrets\`에 둡니다 |
+| Linux | libsecret (`secret-tool`). `secret-tool`이나 로그인 세션이 없으면 소유자만 읽는 파일 `~/.open-toss/ibk-cert.json` |
+
+```bash
+npm run secret -- set ibk-cert       # 비밀번호를 물어 저장
+npm run secret -- status ibk-cert    # 어디에 들어 있는지 보기 (값은 보여 주지 않음)
+npm run secret -- migrate ibk-cert   # 예전 평문 파일의 값을 저장소로 옮기고 파일을 지움
+npm run secret -- delete ibk-cert    # 저장소에서 지우기
+```
+
+비밀번호는 환경 변수, 비밀 저장소, 예전 파일 순서로 찾습니다. 예전 방식대로 `~/.open-toss/ibk-cert.json`에 `{"password":"…"}`를 적어 둔 파일도 그대로 통하므로 이미 쓰던 사람은 아무것도 바꾸지 않아도 됩니다. 다만 그 파일은 평문이니 `migrate`로 옮기기를 권합니다. `migrate`는 저장소에서 같은 값을 다시 읽은 뒤에만 파일을 지웁니다. 수집 상태(`/api/collect`)의 `passwordSource`가 `file`이면 아직 평문 파일을 쓰고 있는 것입니다.
+
+비밀 저장소가 막는 것은 다른 사용자 계정, 백업이나 동기화로 새어 나간 파일, 실수로 공유한 폴더입니다. 내 계정으로 실행되는 다른 프로그램은 저장소의 값을 읽을 수 있습니다.
+
+환경 변수 `OPEN_TOSS_IBK_SIGN_CERT_DER`, `OPEN_TOSS_IBK_SIGN_PRI_KEY`, `OPEN_TOSS_IBK_CERT_PASSWORD`가 모두 있으면 파일과 저장소 대신 그 값을 씁니다. 인증서 둘은 base64입니다. 비밀번호와 인증서 내용은 로그·DB에 남기지 않습니다.
 
 동시에 두 수집이 로그인하지 않도록 `~/.open-toss/ibk-collect.lock`을 씁니다. 기업은행과 현대카드는 이 잠금 안에서 차례로 실행됩니다. 수집이 끝나면 잠금을 지웁니다. 로그인 실패 뒤 같은 실행에서 다시 시도하지 않으며, 다음 자동 수집은 3시간 뒤입니다. 기업은행 적재 뒤에 현대카드만 실패하면 통장 거래는 남고, 상태에는 현대카드 수집 실패가 남습니다.
+
+### Windows에서 쓰기
+
+Windows 10·11에서 PowerShell로 같은 `npm` 명령을 씁니다. 필요한 것은 Node.js 24 이상과, 수집에 쓸 Chrome입니다. 비밀번호 보관과 자동 실행에는 Windows에 들어 있는 PowerShell과 작업 스케줄러를 쓰므로 따로 깔 것이 없습니다. 폰에서 쓰려면 Tailscale을 설치합니다.
+
+- **폴더** — `~/.open-toss`는 `%USERPROFILE%\.open-toss`입니다. 사용자 프로필 아래라 다른 일반 사용자는 읽지 못합니다. Windows에는 `chmod`의 권한 비트가 없어서, 수집기는 인증서가 보통 파일인지만 확인합니다.
+- **인증서가 있는 곳** — 공동인증서는 보통 `%USERPROFILE%\AppData\LocalLow\NPKI\<발급기관>\USER\<인증서 이름>\`에 있습니다. 발급기관 폴더는 `yessign`, `KICA`, `SignKorea`, `CrossCert` 같은 이름입니다. 이동식 디스크에 둔 인증서는 그 드라이브의 `NPKI` 폴더에 있습니다.
+- **Chrome** — `Program Files`, `Program Files (x86)`, `%LOCALAPPDATA%` 아래의 Chrome을 차례로 찾습니다. 다른 곳에 있으면 `OPEN_TOSS_IBK_CHROME_PATH`에 `chrome.exe`의 경로를 적습니다.
+- **환경 변수** — PowerShell에서는 `$env:OPEN_TOSS_PORT = "9000"; npm start`처럼 먼저 정한 뒤 실행합니다. 이 문서의 `이름=값 npm start` 꼴은 macOS와 Linux의 문법입니다.
+- **방화벽** — 폰 연결을 켜면 Windows 방화벽이 Node.js의 연결을 허용할지 물을 수 있습니다. 허용해야 폰에서 닿습니다.
+
+```powershell
+$dir = "$env:USERPROFILE\.open-toss\ibk-npki"
+New-Item -ItemType Directory -Force $dir | Out-Null
+# <발급기관>과 <인증서 이름>은 내 인증서 폴더에 맞게 바꿉니다
+$cert = "$env:USERPROFILE\AppData\LocalLow\NPKI\<발급기관>\USER\<인증서 이름>"
+Copy-Item "$cert\signCert.der", "$cert\signPri.key" $dir
+npm run secret -- set ibk-cert
+node scripts/collect-ibk.ts --check
+```
+
+PowerShell에서는 `npm run collect:ibk -- --check`처럼 `--` 뒤에 붙인 옵션이 스크립트까지 전달되지 않는 경우가 있습니다. `--check`, `--from`, `--to`를 줄 때는 위처럼 `node scripts/collect-ibk.ts`로 직접 실행하세요.
+
+폴더가 물려받은 권한을 걷어 내고 내 계정만 남기려면 이렇게 합니다.
+
+```powershell
+icacls "$env:USERPROFILE\.open-toss" /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F"
+```
+
+로그인할 때 서버가 저절로 켜지게 하는 명령도 같습니다(`npm run autostart -- on`). 자세한 것은 [서버](#서버)에 있습니다.
 
 ## 서버
 
@@ -71,7 +124,7 @@ chmod 600 ~/.open-toss/ibk-npki/signCert.der ~/.open-toss/ibk-npki/signPri.key
 npm start
 ```
 
-폰에서 늘 쓰려면 서버가 계속 켜져 있어야 합니다. macOS에서는 로그인할 때 저절로 켜지게 할 수 있습니다. 앱의 **설정 → 로그인하면 자동 실행**을 켜거나(다음 로그인부터 적용) 터미널에서 실행합니다.
+폰에서 늘 쓰려면 서버가 계속 켜져 있어야 합니다. macOS와 Windows에서는 로그인할 때 저절로 켜지게 할 수 있습니다. 앱의 **설정 → 로그인하면 자동 실행**을 켜거나(다음 로그인부터 적용) 터미널에서 실행합니다.
 
 ```bash
 npm run autostart -- on        # 등록하고 지금 켜기
@@ -79,7 +132,11 @@ npm run autostart -- restart   # 코드를 바꾼 뒤 다시 켜기
 npm run autostart -- off       # 등록을 지우고 끄기
 ```
 
-기록은 `OPEN_TOSS_DATA` 폴더의 `server.log`에 남습니다. 이미 같은 포트에서 open-toss가 돌고 있으면 자동 실행 쪽은 조용히 물러납니다.
+기록은 `OPEN_TOSS_DATA` 폴더의 `server.log`에 남습니다. 이미 같은 포트에서 open-toss가 돌고 있으면 자동 실행 쪽은 조용히 물러납니다. 데모 모드는 자동 실행으로 등록하지 않습니다.
+
+- **macOS** — launchd를 씁니다. `~/Library/LaunchAgents`에 설정 파일 하나를 두고, 서버가 비정상 종료하면 다시 켭니다.
+- **Windows** — 작업 스케줄러에 내 계정이 로그온할 때 도는 `open-toss` 작업을 등록합니다. 관리자 권한이 필요 없습니다. 작업 등록이 막힌 컴퓨터에서는 시작프로그램 폴더에 `open-toss.cmd`를 둡니다. 서버는 창 없이 돌고, 로그온할 때 검은 창이 잠깐 보였다 사라질 수 있습니다. 서버가 죽었을 때 저절로 다시 켜 주지는 않으니 `npm run autostart -- restart`로 다시 켭니다. 등록 정보는 `%USERPROFILE%\.open-toss\autostart.json`에 있습니다.
+- **Linux** — 지원하지 않습니다. systemd 사용자 서비스 같은 도구에 `npm start`를 등록해 주세요.
 
 | 환경 변수 | 기본값 | 뜻 |
 | --- | --- | --- |
@@ -90,6 +147,7 @@ npm run autostart -- off       # 등록을 지우고 끄기
 | `OPEN_TOSS_DEMO` | 끔 | `1`이면 가짜 데이터만 넣고 은행에는 접속하지 않음 |
 | `OPEN_TOSS_COLLECT` | 켬 | `off`면 서버의 자동 수집을 끔 |
 | `OPEN_TOSS_IBK_HEADED` | 끔 | `1`이면 수집 중 Chrome 창을 띄움 |
+| `OPEN_TOSS_IBK_CHROME_PATH` | 정하지 않음 | 수집에 쓸 Chrome 실행 파일. 정하지 않으면 운영체제마다 흔히 깔리는 자리에서 찾음 |
 
 ## 폰에서 쓰기 (아이폰 · 안드로이드)
 
@@ -137,7 +195,7 @@ Tailscale 없이 같은 공유기 안에서만 쓰려면 `OPEN_TOSS_HOST=0.0.0.0
 | `src/connectors/ibk-openbank` | 기업은행 개인 오픈뱅킹 수집. 인증서 로그인, 계좌·거래 조회, 마스킹 |
 | `src/connectors/hyundai-card` | 현대카드 승인 내역 수집. 같은 공동인증서, 카드번호는 끝 네 자리 |
 | `src/collect` | 원장 적재, 한 번 실행, 3시간 주기 |
-| `src/core` | 저장소와 순수 로직. 분류, 시뮬레이션, 대시보드·알림·목표 |
+| `src/core` | 저장소와 순수 로직. 분류, 시뮬레이션, 대시보드·알림·목표, 비밀 저장소(`secrets.ts`) |
 | `src/agent` | 도구 정의, MCP 서버, Claude·Codex 어댑터, 실행 기록(`runs.ts`), 백그라운드 작업과 루틴(`jobs.ts`) |
 | `src/server` | HTTP API, 채팅 실행기, 설정, 폰 연결(기기 장부·주소 고르기), 자동 실행 |
 | `web` | React 모바일 웹 앱 (홈 화면에 추가할 수 있는 PWA, 밝은·어두운 화면) |
@@ -200,6 +258,7 @@ Tailscale 없이 같은 공유기 안에서만 쓰려면 `OPEN_TOSS_HOST=0.0.0.0
 - 에이전트는 금융 앱을 조작하지 않고, 송금·주문·가입을 실행하지 않습니다.
 - 각 기관 로그인은 한 실행에 한 번입니다. 추가 인증이나 거부, 화면 계약이 바뀌면 우회하지 않고 그 실행을 실패로 닫습니다.
 - 계좌번호·카드번호 전체, 인증서, 비밀번호, 세션 쿠키는 로그와 DB에 남기지 않습니다. 원장에는 끝 4자리만 둡니다.
+- 인증서 비밀번호는 평문 파일이 아니라 운영체제의 비밀 저장소(macOS 키체인, Windows DPAPI, Linux libsecret)에 둡니다. 저장하고 꺼낼 때 값을 명령 인자로 넘기지 않습니다.
 - 사용자 없이 도는 작업은 그 일에 필요한 도구만 받습니다. 루틴은 데이터를 바꾸지 못하고, 자동 분류는 분류만 합니다. 이 작업들도 구독 사용량을 씁니다.
 - 에이전트의 SQL은 읽기 전용 연결로만 실행됩니다. 외부 MCP는 기본적으로 조회·시뮬레이션만 열려 있습니다.
 - 폰은 기기마다 따로 만든 열쇠로만 접속하고, 서버는 공인 주소에서 직접 들어온 연결을 받지 않습니다. 금융 데이터는 폰에 보관하지 않고 열 때마다 컴퓨터에서 받습니다.
@@ -212,7 +271,8 @@ Tailscale 없이 같은 공유기 안에서만 쓰려면 `OPEN_TOSS_HOST=0.0.0.0
 ## 주의할 점
 
 - 수집은 본인 명의의 공동인증서로, 본인 계좌와 본인 카드만 조회합니다. 로그인과 조회가 금융사 이용약관에 어떻게 적용되는지는 각자 확인하세요.
-- 인증서 비밀번호는 로컬 파일에 평문으로 둡니다. 그 파일과 `ibk-npki` 폴더를 다른 사람과 공유하거나 저장소에 넣지 마세요.
+- 인증서 비밀번호는 운영체제의 비밀 저장소에 두지만, 내 계정으로 실행되는 프로그램은 그 값을 읽을 수 있습니다. 비밀 저장소가 없는 Linux와 예전 방식(`ibk-cert.json`)에서는 평문 파일에 남습니다. `npm run secret -- status ibk-cert`로 어디에 있는지 확인하세요.
+- `ibk-npki` 폴더와 `ibk-cert.json`을 다른 사람과 공유하거나 저장소에 넣지 마세요.
 - 구독 로그인은 각 사의 공식 CLI·SDK를 로컬에서 실행하는 방식입니다. 구독 약관이 허용하는 범위는 각자 확인하세요.
 - 시뮬레이션은 단순화한 가정에 따른 추정이며 투자·세무·대출 자문이 아닙니다.
 
@@ -221,6 +281,7 @@ Tailscale 없이 같은 공유기 안에서만 쓰려면 `OPEN_TOSS_HOST=0.0.0.0
 ```bash
 npm test
 npm run typecheck
+npm run smoke     # 데모 서버를 임시 폴더로 켜서 응답을 확인하고 끔
 npm run dev:web   # 웹 앱 개발 서버 (API는 npm start 또는 npm run demo)
 node scripts/make-icons.ts   # 홈 화면 아이콘(PNG) 다시 만들기
 ```
