@@ -23,6 +23,8 @@
 - 수집기(`src/collect`, `src/connectors/ibk-openbank`, `src/connectors/hyundai-card`)는 로그인을 한 실행 안에서 기관마다 한 번만 시도하고 계좌·카드 번호 전체를 저장하지 않습니다. 그 동작을 바꿀 때는 테스트를 함께 추가하고, README의 수집 절도 고칩니다.
 - 폰 연결(`src/server/devices.ts`, `src/server/network.ts`, `main.ts`의 수신 주소·권한)을 바꿀 때는 `tests/phone.test.ts`에 테스트를 더하고 README의 ‘폰에서 쓰기’ 절도 고칩니다. 기본 수신 주소를 넓히거나 연결된 기기의 권한을 늘리는 변경은 그 이유를 README에 적습니다.
 - 에이전트 실행(`src/server/chat.ts`, `src/agent/jobs.ts`, `src/agent/runs.ts`)을 바꿀 때는 `tests/agent.test.ts`의 가짜 엔진으로 테스트를 더합니다. 엔진마다 다른 동작은 엔진 이름으로 가르지 말고 `ENGINES` 표에 값을 둡니다. 백그라운드 작업에 도구를 더 열어 줄 때는 README의 안전장치 절도 고칩니다.
+- 웹 조사(`src/agent/web.ts`와 `tools.ts`의 `web_search`·`web_read`)를 바꿀 때는 `tests/web.test.ts`의 가짜 브라우저로 테스트를 더합니다. 읽을 수 있는 주소, 내부망 차단, 검색어 확인, 횟수 제한, 참고 자료 표시는 느슨하게 만들지 않습니다. 웹 조사 도구를 채팅 밖(백그라운드 작업, 외부 MCP)에 열지 않고, 열리는 범위는 `mcp.ts`의 `toolsForAudience` 한 곳에서 정합니다. 바꾸면 README의 안전장치 절도 고칩니다.
+- 대출 규제 값(`src/core/loan-rules.ts`)은 공식 페이지(금융위원회, 금융감독원, 법령 등)에서 직접 확인한 것만 넣고, 값·출처 주소·확인한 날짜를 함께 적습니다. 확인하지 못한 숫자는 넣지 않고 계산이 "모름"으로 다루게 합니다. 시장 금리는 코드에 넣지 않습니다.
 - Windows·macOS·Linux에서 같은 명령으로 돌아야 합니다. npm 스크립트에 셸 문법(`이름=값 명령`)을 쓰지 않고, 운영체제마다 다른 동작은 운영체제를 인자로 받게 만들어 `tests/platform.test.ts`에서 세 운영체제를 모두 확인합니다. 바깥 명령은 `src/core/command.ts`의 실행기로 부릅니다.
 - 비밀 값(인증서 비밀번호 등)은 `src/core/secrets.ts`로만 저장하고 꺼냅니다. 명령 인자, 로그, 오류 글에 싣지 않습니다. 바꿀 때는 `tests/secrets.test.ts`에 테스트를 더하고 README의 ‘인증서 비밀번호’ 절도 고칩니다.
 - 정적 데모(`npm run build:demo`, `web/src/static-demo`, `scripts/make-static-demo.ts`)는 서버 없이 열리는 화면입니다. 화면이 새 `/api` 경로를 부르면 가짜 서버(`backend.ts`)에도 더하고, 추천 질문을 바꾸면 준비된 답변도 고칩니다. 답변의 숫자는 손으로 적지 않고 스크립트에서 계산하며, `tests/static-demo.test.ts`로 확인합니다. 데모용 코드는 `__STATIC_DEMO__` 뒤에 두어 평소 빌드에 들어가지 않게 합니다.
