@@ -55,6 +55,10 @@ export default defineConfig({
   base: STATIC_DEMO ? DEMO_BASE : "/",
   define: { __STATIC_DEMO__: JSON.stringify(STATIC_DEMO) },
   plugins: [react(), demoFixtures(), ...(STATIC_DEMO ? [demoManifest()] : [serviceWorker()])],
-  build: { outDir: STATIC_DEMO ? DEMO_OUT : "dist", emptyOutDir: true },
+  build: {
+    outDir: STATIC_DEMO ? DEMO_OUT : "dist",
+    emptyOutDir: true,
+    rolldownOptions: STATIC_DEMO ? { input: [resolve("web/index.html"), resolve("web/watch/index.html")] } : {},
+  },
   server: { proxy: { "/api": `http://127.0.0.1:${process.env.OPEN_TOSS_PORT ?? 8787}` } },
 });

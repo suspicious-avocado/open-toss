@@ -1,13 +1,13 @@
 <h1 align="center">open-toss</h1>
 
-<a href="docs/open-toss.mp4">
+<a href="https://suspicious-avocado.github.io/open-toss/watch/">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/runway-preview.png">
     <img width="100%" src="docs/social-animated.gif" alt="퇴사 후 생활 가능 기간을 현재 지출과 월 30만 원 절약 시로 나눠 그린 차트. 클릭하면 시연 영상이 열립니다.">
   </picture>
 </a>
 
-<p align="center"><a href="docs/open-toss.mp4">시연 영상</a> · <a href="#내-거래로-시작하기"><strong>설치하기</strong></a> · <a href="docs/install.mp4">설치 영상</a> · <a href="#금융-데이터는-어디로-가나요">데이터 처리</a> · <a href="#지원하는-은행카드사">지원 금융기관</a></p>
+<p align="center"><a href="https://suspicious-avocado.github.io/open-toss/watch/">시연 영상</a> · <a href="#내-거래로-시작하기"><strong>설치하기</strong></a> · <a href="docs/install.mp4">설치 영상</a> · <a href="#금융-데이터는-어디로-가나요">데이터 처리</a> · <a href="#지원하는-은행카드사">지원 금융기관</a></p>
 
 예시에서는 최근 석 달의 소비와 대출 상환액을 합쳐 매달 약 271만 원이 필요해요. 지금처럼 쓰면 약 **1년**, 매달 30만 원을 줄이면 **1년 2개월** 동안 생활할 수 있다는 추정이 나옵니다. [가상 데이터와 준비된 답변 보기](https://suspicious-avocado.github.io/open-toss/)
 

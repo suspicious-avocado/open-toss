@@ -743,6 +743,9 @@ test("정적 데모 빌드는 저장소 이름 아래 주소에서 열리고, �
   }
   assert.deepEqual([manifest.id, manifest.start_url, manifest.scope], ["/open-toss/", "/open-toss/", "/open-toss/"]);
   assert.ok(!existsSync(join(out, "sw.js")));
+  const watch = readFileSync(join(out, "watch/index.html"), "utf8");
+  const movie = watch.match(/<video[^>]*src="\/open-toss\/([^"]+\.mp4)"/)?.[1];
+  assert.ok(movie && existsSync(join(out, movie)), "시연 페이지에서 재생할 영상이 없습니다.");
   const bundle = filesUnder(out).filter((f) => f.endsWith(".js")).map((f) => readFileSync(f, "utf8")).join("\n");
   for (const word of DEMO_ONLY) assert.ok(bundle.includes(word), word);
   assert.ok(bundle.includes(scriptFor("runway").text.split("\n")[0].replaceAll("**", "")) || bundle.includes("지금 퇴사하면 약"));
