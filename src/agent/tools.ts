@@ -198,12 +198,13 @@ tool("add_category", "새 분류를 만든다. parentId를 주면 그 하위 분
   async (a) => ledger.addCategory(a));
 
 // 채팅의 답변에 숫자만 담는다. 실행할 코드나 그림 주소는 받지 않는다.
-tool("show_chart", "조회·계산한 숫자를 설명 전에 차트로 보여 준다. 항목 비교는 bar, 시간 순서의 추이는 line. 금액은 원, 비율은 % 단위다. 같은 단위의 값만 담는다.",
+tool("show_chart", "조회·계산한 숫자를 설명 전에 차트로 보여 준다. 첫 항목과 차이를 비교할 때 compare, 양수 또는 0인 2~3개 값은 column, 여러 항목은 bar, 시간에 따른 변화는 line. 미래 추이는 지금, 6개월 뒤 같은 이름을 쓴다. 금액은 원, 비율은 % 단위다. 같은 단위의 값만 담는다.",
   {
-    title: z.string().trim().min(1).max(48), kind: z.enum(["bar", "line"]), unit: z.enum(["원", "개월", "건", "%", "명", "회"]),
+    title: z.string().trim().min(1).max(48), kind: z.enum(["bar", "line", "compare", "column"]), unit: z.enum(["원", "개월", "건", "%", "명", "회"]),
     points: z.array(z.object({ label: z.string().trim().min(1).max(20), value: z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER) })).min(2).max(12),
   }, true, async (a, ctx) => {
     if (new Set(a.points.map(p => p.label)).size !== a.points.length) throw new Error("차트의 항목 이름을 서로 다르게 적어 주세요.");
+    if (a.kind === "column" && (a.points.length > 3 || a.points.some(p => p.value < 0))) throw new Error("세로 막대는 0 이상인 값 2~3개에만 사용하세요.");
     if (!ctx.sessionId || ctx.emit({ type: "chart", ...a }) !== true) throw new Error("채팅에 차트를 표시하지 못했습니다. 글로 설명하세요.");
     return { shown: true, message: "차트를 표시했습니다. 숫자를 반복하지 말고 결론과 가정만 짧게 설명하세요." };
   }, { interactive: true, label: "차트 그리기" });

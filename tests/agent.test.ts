@@ -1031,7 +1031,10 @@ test("채팅 차트는 계산값과 함께 저장되고, 화면이 없는 곳에
     await call("show_chart", { ...args, points: [] });
     await call("show_chart", { ...args, points: [args.points[0], args.points[0]] });
     await call("show_chart", { ...args, points: [...args.points, { label: "5월", value: "없음" }] });
+    await call("show_chart", { ...args, kind: "column", points: [...args.points, { label: "5월", value: -1 }] });
     await call("show_chart", args);
+    await call("show_chart", { ...args, kind: "compare" });
+    await call("show_chart", { ...args, kind: "column" });
     await call("simulate_runway", { liquidAssets: 12000000, monthlyExpense: 1000000, monthlyCut: 200000, annualReturn: 0 });
     yield { type: "text", delta: "이렇게 줄이면 석 달 더 생활할 수 있어요." };
   };
@@ -1039,11 +1042,13 @@ test("채팅 차트는 계산값과 함께 저장되고, 화면이 없는 곳에
   script("codex", play);
   chat.send({ sessionId: sid, display: "생활비 비교", prompt: "생활비 비교" });
   await settle(sid);
-  assert.deepEqual(results, [true, true, true, false, false]);
+  assert.deepEqual(results, [true, true, true, true, false, false, false, false]);
   const saved = chat.sessionMessages(sid).at(-1)!.parts;
-  assert.deepEqual(saved.map(p => p.type), ["chart", "chart", "text"]);
+  assert.deepEqual(saved.map(p => p.type), ["chart", "chart", "chart", "chart", "text"]);
   assert.deepEqual(saved[0], { type: "chart", ...args });
-  assert.deepEqual(saved[1], { type: "chart", kind: "runway", assets: 12000000, expense: 1000000, income: 0, rate: 0, months: 12, comparison: { cut: 200000, months: 15 } });
+  assert.deepEqual(saved[1], { type: "chart", ...args, kind: "compare" });
+  assert.deepEqual(saved[2], { type: "chart", ...args, kind: "column" });
+  assert.deepEqual(saved[3], { type: "chart", kind: "runway", assets: 12000000, expense: 1000000, income: 0, rate: 0, months: 12, comparison: { cut: 200000, months: 15 } });
   assert.ok(!(await listed({ kind: "external" })).includes("show_chart"));
   assert.ok(!(await listed({ kind: "job", allow: [...jobs.READ_TOOLS, "show_chart"] })).includes("show_chart"));
   assert.ok((await rpc({ kind: "chat", sessionId: sid }, sid, "tools/call", { name: "show_chart", arguments: args })).isError);

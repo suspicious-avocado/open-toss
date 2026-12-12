@@ -52,7 +52,7 @@ npm start
 
 퇴사 후 생활 기간을 물으면 자산이 줄어드는 추이를 선으로 그립니다. “한 달에 30만 원을 줄이면?”처럼 절약액을 함께 말하면 두 시나리오를 같은 축에서 비교합니다. 시뮬레이션 기간 안에 자산이 소진되지 않으면 예상 기간을 임의로 표시하지 않습니다.
 
-소비 항목이나 목표 금액은 막대로, 월별 변화는 선으로 비교할 수 있습니다. 차트의 값은 대화에 함께 저장되며 답변을 복사하면 숫자도 포함됩니다. 차트를 그릴 수 없을 때는 글로 설명합니다.
+월 상환액은 기준안과의 차이로, 절감액 두세 개는 세로 막대로, 여러 소비 항목은 가로 막대로 비교할 수 있습니다. 저축하면서 부족액이 줄어드는 모습은 선으로 보여 줍니다. 차트의 값은 대화에 함께 저장되며 답변을 복사하면 숫자도 포함됩니다. 차트를 그릴 수 없을 때는 글로 설명합니다.
 
 ## 발견: 묻지 않아도 먼저 알려 주는 사실
 
@@ -291,7 +291,7 @@ Tailscale 없이 같은 공유기 안에서만 쓰려면 `OPEN_TOSS_HOST=0.0.0.0
 | 조회 | `finance_overview` `find_insights`(규칙으로 계산한 발견) `describe_data` `query_data`(읽기 전용 SQL) `get_profile` `set_profile` |
 | 기록 | `save_accounts` `save_transactions` `save_holdings` `save_loans` `finish_sync` |
 | 분류 | `get_pending_classifications` `apply_classifications` `set_transaction_category` `add_category` |
-| 채팅 차트 | `show_chart`(같은 단위의 수치를 막대나 선으로 비교) |
+| 채팅 차트 | `show_chart`(같은 단위의 수치를 비교표, 막대, 선으로 표시) |
 | 시뮬레이션 | `simulate_runway` `simulate_retirement` `simulate_home_purchase` `simulate_goal` |
 | 돈이 필요할 때 | `borrowing_snapshot`(대출·소득·담보 현황) `simulate_borrowing`(빌리는 경로 계산). 둘 다 원장을 읽기만 함 |
 | 집을 살 때 | `simulate_home_financing`(살 때 드는 비용, 대출 한도, 모자란 금액, 월 상환액 계산. 원장을 읽기만 함) |

@@ -212,7 +212,7 @@ const loanPay = base.monthlyLoanPayments;
   const diff = thisMonth.spend - prevSame;
   script(0, {
     id: "spending", keywords: [["소비", "분석"], ["지출", "분석"], ["이번 달", "얼마"]], tools: steps("finance_overview", "query_data"),
-    chart: { type: "chart", kind: "bar", title: `이달과 지난달 소비 · 1~${through}일`, unit: "원", points: [
+    chart: { type: "chart", kind: "column", title: `이달과 지난달 소비 · 1~${through}일`, unit: "원", points: [
       { label: `${Number(prevMonth.slice(5))}월`, value: prevSame }, { label: `${monthNo}월`, value: thisMonth.spend },
     ] },
     summary: `지난달 같은 기간보다 **${won(Math.abs(diff))}** ${diff > 0 ? "더 썼어요" : "덜 썼어요"}. 가장 큰 지출은 ${biggest.description} ${won(biggest.spend)}이에요.`,
@@ -294,7 +294,7 @@ let goal: DemoGoal;
   await api(`/goals/${saved.id}`, "DELETE");
   script(2, {
     id: "home", keywords: [["아파트"], ["집", "사고"], ["내 집"]], tools: steps("finance_overview", "get_profile", "simulate_home_purchase", "save_goal"), effect: "save_goal",
-    chart: { type: "chart", kind: "bar", title: `${YEARS}년 뒤 주택 구입 자금`, unit: "원", points: [
+    chart: { type: "chart", kind: "compare", title: `${YEARS}년 뒤 주택 구입 자금`, unit: "원", points: [
       { label: "필요한 내 돈", value: home.equityNeeded }, { label: "예상 보유액", value: home.projectedEquity },
     ] },
     summary: `지금 속도로는 **${wonShort(home.equityGap)}** 모자라요. 대출 한도는 예시이며 실제 금액은 금융사 심사에 따라 달라져요.`,
@@ -327,7 +327,7 @@ let goal: DemoGoal;
   const fast = await pace(TARGET), slow = await pace(investing);
   script(3, {
     id: "invest", keywords: [["투자", "100만"], ["매달", "투자"], ["저축", "계획"]], tools: steps("finance_overview", "query_data", "simulate_goal"),
-    chart: { type: "chart", kind: "bar", title: "매달 투자하는 금액", unit: "원", points: [
+    chart: { type: "chart", kind: "column", title: "매달 투자하는 금액", unit: "원", points: [
       { label: "현재", value: investing }, { label: "목표", value: TARGET },
     ] },
     summary: `지금보다 월 **${wonShort(more)}** 더 투자하면 월 ${won(free - more)}이 남는다는 추정이에요.`,
@@ -350,7 +350,7 @@ let goal: DemoGoal;
   const withSide = await affordable(SIDE), withDouble = await affordable(SIDE * 2);
   script(4, {
     id: "income", keywords: [["부업"], ["추가", "소득"], ["소득", "늘"]], tools: steps("list_goals", "get_profile", "simulate_home_purchase"),
-    chart: { type: "chart", kind: "bar", title: `추가 소득별 ${YEARS}년 뒤 살 수 있는 집값`, unit: "원", points: [
+    chart: { type: "chart", kind: "compare", title: `추가 소득별 ${YEARS}년 뒤 살 수 있는 집값`, unit: "원", points: [
       { label: "현재", value: reachable }, { label: `월 ${wonShort(SIDE)} 추가`, value: withSide }, { label: `월 ${wonShort(SIDE * 2)} 추가`, value: withDouble },
     ] },
     summary: `목표까지 매달 **${wonShort(home.additionalMonthlySavingNeeded)}**이 더 필요해요. 추가 소득을 전액 모으는 경우를 비교했어요.`,

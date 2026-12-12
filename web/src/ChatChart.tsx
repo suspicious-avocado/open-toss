@@ -55,6 +55,74 @@ function Runway({ data }: { data: RunwayChart }) {
   </>;
 }
 
+type Values = Exclude<ChartPart, RunwayChart>;
+
+function Comparison({ points, unit }: Values) {
+  return <div className="cc-options">{points.map(({ label, value }, i) => {
+    const delta = value - points[0].value;
+    const diff = delta === 0 ? "같음" : `${delta > 0 ? "+" : "−"}${num(Math.abs(delta))}${unit === "%" ? "%p" : unit}`;
+    return <div className="cc-option" key={label}>
+      <div>{label}<strong><CountUp value={value} format={v => num(Number.isInteger(value) ? Math.round(v) : v)} />{unit}</strong></div>
+      <span>{i === 0 ? "비교 기준" : diff}</span>
+    </div>;
+  })}</div>;
+}
+
+function Columns({ points, unit }: Values) {
+  const max = Math.max(...points.map(p => p.value)) || 1;
+  return <div className="cc-columns">{points.map(({ label, value }) =>
+    <div key={label}>
+      <div className="cc-column">
+        <b><CountUp value={value} format={v => num(Number.isInteger(value) ? Math.round(v) : v)} />{unit}</b>
+        <i style={{ height: `${100 * value / max}%` }} />
+      </div>
+      {label}
+    </div>
+  )}</div>;
+}
+
+/** 미래 금액은 경과 개월 수에 비례해 표시한다. 날짜가 아닌 항목은 기존 시계열을 쓴다. */
+function Forecast({ points, unit }: Values) {
+  const id = useId();
+  const months = points.map(p => p.label === "지금" ? 0 : Number(/^(\d+)개월\s*뒤$/.exec(p.label)?.[1]));
+  const max = Math.max(...points.map(p => p.value));
+  const end = months.at(-1)!;
+  if (unit !== "원" || !max || months[0] !== 0 || points.some((p, i) =>
+    p.value < 0 || !Number.isSafeInteger(months[i]) || (i && months[i] <= months[i - 1]))) {
+    return <SeriesChart data={points} kind="line" format={unit === "원" ? "won" : unit === "%" ? "percent" : "number"} />;
+  }
+  const xy = points.map((p, i) => [8 + 304 * months[i] / end, 124 - 98 * p.value / max]);
+  const path = "M" + xy.join(" L");
+  const last = points.length - 1;
+  return <svg className="cc-plot" viewBox="0 0 320 152" role="img"
+    aria-label={points.map(p => p.label + " " + num(p.value) + "원").join(", ")}>
+    <defs>
+      <linearGradient id={id} x2="1" y2="0">
+        <stop stopColor="var(--chart)" /><stop offset="1" stopColor="var(--c-teal)" />
+      </linearGradient>
+      <clipPath id={id + "clip"}><rect className="cc-reveal" width="320" height="152" /></clipPath>
+    </defs>
+    {[26, 75, 124].map(y => <path key={y} d={`M8 ${y}H312`} stroke="var(--ink-4)" strokeOpacity=".4" strokeDasharray="3 4" />)}
+    <g clipPath={`url(#${id}clip)`}>
+      <path d={path + " V124 H8 Z"} fill={`url(#${id})`} opacity=".14" />
+      <path d={path} fill="none" stroke={`url(#${id})`} strokeWidth="3" />
+    </g>
+    {xy.map(([x,y], i) => {
+      const final = i === last;
+      const anchor = final ? "end" : i ? "middle" : "start";
+      const show = !i || final || (x - xy[i-1][0] >= 82 && xy[i+1][0] - x >= 82);
+      return <g key={i} className="cc-dot">
+        {final && <circle cx={x} cy={y} r="9" fill="var(--c-teal)" opacity=".25" />}
+        <circle cx={x} cy={y} r={final ? 5 : 4} fill={final ? "var(--c-teal)" : "var(--chart)"} />
+        {show && <>
+          <text x={x} y={y-12} textAnchor={anchor}>{wonShort(points[i].value)}</text>
+          <text x={x} y="147" textAnchor={anchor}>{i ? months[i] + "개월" : "지금"}</text>
+        </>}
+      </g>;
+    })}
+  </svg>;
+}
+
 export function ChatChart({ data }: { data: ChartPart }) {
   const [open, setOpen] = useState(false);
   if (data.kind === "runway") return <section className="cc"><Runway data={data} /></section>;
@@ -64,9 +132,9 @@ export function ChatChart({ data }: { data: ChartPart }) {
   const span = max - min || 1;
   return <section className="cc">
     <div className="cc-title">{data.title}</div>
-    {kind === "line" ? <>
+    {kind === "compare" ? <Comparison {...data} /> : kind === "column" ? <Columns {...data} /> : kind === "line" ? <>
       <div className="cc-total"><strong>{num(points.at(-1)!.value)}{unit}</strong><span>{points.at(-1)!.label}</span></div>
-      <SeriesChart data={points} kind="line" format={unit === "원" ? "won" : unit === "%" ? "percent" : "number"} />
+      <Forecast {...data} />
       <button className="btn small weak" onClick={() => setOpen(true)}>전체 수치 보기</button>
       {open && <Sheet title={data.title} onClose={() => setOpen(false)}>
         {points.map(p => <div className="cc-values" key={p.label}><span>{p.label}</span><b>{num(p.value)}{unit}</b></div>)}

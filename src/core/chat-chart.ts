@@ -12,7 +12,7 @@ export type RunwayChart = {
 
 export type ChartPart = RunwayChart | {
   type: "chart";
-  kind: "bar" | "line";
+  kind: "bar" | "line" | "compare" | "column";
   title: string;
   unit: "원" | "개월" | "건" | "%" | "명" | "회";
   points: { label: string; value: number }[];
