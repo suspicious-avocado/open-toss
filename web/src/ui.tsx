@@ -1,5 +1,5 @@
 // 공용 UI 조각: 아이콘, 시트, 스위치, 마크다운, 차트.
-import { Fragment, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { num, won, wonShort } from "./api.ts";
 
 const I = (d: string) => () => (
@@ -8,7 +8,8 @@ const I = (d: string) => () => (
 export const Icon = {
   chat: I("M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 3.5V17A2.5 2.5 0 0 1 4 14.5z"),
   wallet: I("M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3M4 7.5V17a2.5 2.5 0 0 0 2.5 2.5H20V8H6.5A2.5 2.5 0 0 1 4 7.5zM16 14h.5"),
-  board: I("M4 5h7v7H4zM13 5h7v4h-7zM13 11h7v8h-7zM4 14h7v5H4z"),
+  // 보드: 둥근 정사각형 네 칸. 칸 사이를 넉넉히 띄워, 고른 탭에서 선이 굵어져도 칸끼리 붙지 않는다.
+  board: I("M5.5 4h3A1.5 1.5 0 0 1 10 5.5v3A1.5 1.5 0 0 1 8.5 10h-3A1.5 1.5 0 0 1 4 8.5v-3A1.5 1.5 0 0 1 5.5 4zM15.5 4h3A1.5 1.5 0 0 1 20 5.5v3A1.5 1.5 0 0 1 18.5 10h-3A1.5 1.5 0 0 1 14 8.5v-3A1.5 1.5 0 0 1 15.5 4zM5.5 14h3A1.5 1.5 0 0 1 10 15.5v3A1.5 1.5 0 0 1 8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3A1.5 1.5 0 0 1 5.5 14zM15.5 14h3A1.5 1.5 0 0 1 20 15.5v3A1.5 1.5 0 0 1 18.5 20h-3A1.5 1.5 0 0 1 14 18.5v-3A1.5 1.5 0 0 1 15.5 14z"),
   bell: I("M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"),
   gear: I("M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12l2-1.5-2-3.5-2.3.9a7 7 0 0 0-1.7-1L14.5 4h-5l-.5 2.9a7 7 0 0 0-1.7 1L5 7 3 10.500 5 12l-2 1.5 2 3.5 2.3-.9a7 7 0 0 0 1.7 1l.5 2.9h5l.5-2.9a7 7 0 0 0 1.7-1l2.3.9 2-3.500z"),
   plus: I("M12 5v14M5 12h14"),
@@ -143,6 +144,69 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
       </div>
     </div>
   );
+}
+
+/**
+ * 옆으로 넘기는 줄을 마우스로 끌어서 넘기게 한다. 손가락으로 미는 것은 브라우저가 원래 해 준다.
+ * 끄는 동안에는 자리 맞춤(scroll-snap)을 풀어 손을 따라오게 하고, 놓으면 가장 가까운 칸으로 부드럽게 맞춘다.
+ * 조금이라도 끌었으면 누른 것으로 치지 않는다(칸이 버튼이나 링크여도 열리지 않는다).
+ */
+export function useDragScroll(ref: RefObject<HTMLElement | null>, /** 줄이 화면에 나타났는지. 나중에 그려지는 줄은 이 값이 바뀔 때 다시 붙인다. */ shown = true) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let down = false, moved = false, startX = 0, startLeft = 0, settle: ReturnType<typeof setTimeout> | undefined;
+    const release = () => el.classList.remove("dragging");
+    const onDown = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse" || e.button !== 0) return;
+      down = true; moved = false; startX = e.clientX; startLeft = el.scrollLeft;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!down) return;
+      const dx = e.clientX - startX;
+      if (!moved && Math.abs(dx) < 6) return;
+      if (!moved) { moved = true; clearTimeout(settle); el.classList.add("dragging"); }
+      el.scrollLeft = startLeft - dx;
+    };
+    const onUp = () => {
+      if (!down) return;
+      down = false;
+      if (!moved) return;
+      // 칸마다 맞춰질 자리. 가장 가까운 칸으로 가되, 조금만 끌어도(30px) 끈 쪽의 옆 칸으로 넘어간다.
+      const pad = parseFloat(getComputedStyle(el).scrollPaddingLeft) || 0, most = el.scrollWidth - el.clientWidth;
+      const stops = [...el.children].map((c) => Math.max(0, Math.min(most, (c as HTMLElement).offsetLeft - el.offsetLeft - pad)));
+      const nearest = (x: number) => stops.reduce((best, s, i) => (Math.abs(s - x) < Math.abs(stops[best] - x) ? i : best), 0);
+      const from = nearest(startLeft), travelled = el.scrollLeft - startLeft;
+      let to = nearest(el.scrollLeft);
+      if (to === from && Math.abs(travelled) > 30) to = Math.max(0, Math.min(stops.length - 1, from + Math.sign(travelled)));
+      el.scrollTo({ left: stops[to] ?? 0, behavior: reducedMotion() ? "auto" : "smooth" });
+      // 다 옮겨 간 뒤에 자리 맞춤을 다시 켠다. 먼저 켜면 가까운 칸으로 뚝 끊겨 붙는다.
+      settle = setTimeout(release, reducedMotion() ? 0 : 450);
+    };
+    const onClick = (e: MouseEvent) => {
+      if (!moved) return;
+      moved = false;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const noDrag = (e: Event) => e.preventDefault(); // 링크와 그림이 끌려 나오지 않게
+    el.addEventListener("pointerdown", onDown);
+    el.addEventListener("click", onClick, true);
+    el.addEventListener("dragstart", noDrag);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      clearTimeout(settle);
+      release();
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("click", onClick, true);
+      el.removeEventListener("dragstart", noDrag);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [ref, shown]);
 }
 
 /** 금액이 바뀌면 이전 값에서 새 값으로 부드럽게 올라간다. 처음 나타날 때도 같다. */

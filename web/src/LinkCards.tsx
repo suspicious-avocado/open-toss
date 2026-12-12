@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LinkCard } from "./api.ts";
-import { Icon, reducedMotion } from "./ui.tsx";
+import { Icon, reducedMotion, useDragScroll } from "./ui.tsx";
 
 /**
  * 에이전트가 웹에서 찾은 것(매물, 상품, 페이지)을 보여 주는 카드 묶음. 여러 장이면 옆으로 넘겨 본다.
@@ -11,6 +11,7 @@ export function LinkCards({ cards }: { cards: LinkCard[] }) {
   // 한 장이라도 사진이 있으면 모든 카드에 사진 자리를 두어 높이를 맞춘다.
   const pictured = cards.some((c) => c.image);
   const row = useRef<HTMLDivElement>(null);
+  useDragScroll(row);
   // 어느 쪽에 카드가 더 있는지. 넘길 때마다 다시 본다.
   const [more, setMore] = useState({ left: false, right: false });
   const measure = useCallback(() => {

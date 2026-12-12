@@ -223,6 +223,10 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size:
 .first-foot { display: grid; gap: 8px; }
 .first-skip { background: none; color: var(--ink-3); height: 44px; font-size: 14px; }
 
+/* 옆으로 넘기는 줄: 마우스로 끌 수 있다는 것을 손 모양으로 알리고, 끄는 동안에는 자리 맞춤을 풀어 손을 따라오게 한다(ui.tsx의 useDragScroll). */
+@media (hover: hover) and (pointer: fine) { .find-slides, .lcards:not(.one) { cursor: grab; } .find-slides > *, .lcards:not(.one) > * { cursor: inherit; } }
+.find-slides.dragging, .lcards.dragging { scroll-snap-type: none; cursor: grabbing; user-select: none; }
+
 /* 스크롤바: 마우스로 쓰는 화면에서는 브라우저 기본 막대 대신 가늘고 둥근 막대를 쓴다. 폰은 원래 겹쳐 뜨는 막대를 그대로 둔다. */
 @media (hover: hover) and (pointer: fine) {
   ::-webkit-scrollbar { width: 12px; height: 12px; }

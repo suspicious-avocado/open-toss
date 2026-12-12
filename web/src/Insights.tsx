@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { insightKey, type Insight, type InsightChart, type InsightReport } from "../../src/core/insights.ts";
 import { api, won, wonShort } from "./api.ts";
 import { ImportCard } from "./Import.tsx";
-import { Icon, reducedMotion, roundedTop, Sheet, useLeaving } from "./ui.tsx";
+import { Icon, reducedMotion, roundedTop, Sheet, useDragScroll, useLeaving } from "./ui.tsx";
 
 export type { InsightReport } from "../../src/core/insights.ts";
 
@@ -64,6 +64,7 @@ export function InsightHomeCard({ report, onOpen }: { report: InsightReport | nu
   const fresh = useMemo(() => { const seen = readSeen(); return report?.insights.filter((i) => !seen.includes(insightKey(i))).length ?? 0; }, [report]);
   const row = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
+  useDragScroll(row, !!report?.txnCount);
   if (!report || !report.txnCount) return null;
   const n = report.insights.length, running = aiRunning(report), byAi = report.source === "ai";
   const summary = running ? "AI가 다시 찾고 있어요" : `${byAi ? "AI가 내 돈에서 찾은" : "내 돈에 대해 발견한"} ${n}가지`;
