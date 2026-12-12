@@ -62,11 +62,8 @@ export const Icon = {
   swap: I("M5 8.5h13M14.5 5 18 8.5 14.5 12M19 15.5H6M9.5 12 6 15.5 9.5 19"),
 };
 
-/** 앱 표지. 아이콘 파일(web/public/icon.svg)과 같은 그림이다. */
 export const Mark = () => (
-  <svg className="mark" viewBox="0 0 64 64" aria-hidden="true">
-    <rect width="64" height="64" rx="16" fill="#2f6bff" /><circle cx="32" cy="32" r="13" fill="none" stroke="#fff" strokeWidth="6" /><circle cx="32" cy="32" r="3.5" fill="#fff" />
-  </svg>
+  <img className="mark" src={`${import.meta.env.BASE_URL}icons/icon-192.png`} alt="" />
 );
 
 const TONES = ["blue", "teal", "green", "orange", "purple", "red"];

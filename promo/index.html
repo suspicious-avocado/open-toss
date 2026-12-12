@@ -193,9 +193,7 @@ function drawKinetic(k, t) {
 // ── 로고 ────────────────────────────────────────────────
 function buildLogo() {
   $('logo').innerHTML = `
-    <svg class="icon" id="lg-icon" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#2f6bff"/>
-      <circle id="lg-ring" cx="32" cy="32" r="13" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-dasharray="81.7" transform="rotate(-90 32 32)"/>
-      <circle id="lg-dot" cx="32" cy="32" r="3.5" fill="#fff"/></svg>
+    <img class="icon" id="lg-icon" src="../web/public/icons/icon-512.png" alt="">
     <div class="word" id="lg-word">${[...'open-toss'].map((c) => `<span>${c}</span>`).join('')}</div>
     <div class="sub" id="lg-sub">은행이 API를 열지 않아도, 내 컴퓨터와 내 AI 구독으로.</div>
     <div class="url" id="lg-url">github.com/suspicious-avocado/open-toss</div>
@@ -206,8 +204,6 @@ function drawLogo(t, t0, withText) {
   const sp = spring(prog(L, 0, 0.9));
   icon.style.transform = `translateY(${((1 - eExpo(prog(L, 0, 0.9))) * 46).toFixed(2)}px) scale(${lerp(0.55, 1, sp).toFixed(4)}) rotate(${((1 - eExpo(prog(L, 0, 0.9))) * -24).toFixed(2)}deg)`;
   icon.style.opacity = eOut(prog(L, 0, 0.3)).toFixed(3);
-  $('lg-ring').setAttribute('stroke-dashoffset', (81.7 * (1 - eIO(prog(L, 0.3, 0.85)))).toFixed(2));
-  $('lg-dot').setAttribute('r', (3.5 * spring(prog(L, 0.95, 0.6))).toFixed(2));
   [...$('lg-word').children].forEach((s, i) => {
     const at = 0.95 + i * 0.05, p = eExpo(prog(L, at, 0.75));
     s.style.transform = `translateY(${((1 - p) * 54).toFixed(2)}px)`;

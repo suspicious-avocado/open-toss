@@ -552,7 +552,7 @@ test("추천 질문을 보내면 실제 서버와 같은 순서로 도구 단계
 
   assert.deepEqual(messages.map((m) => m.role), ["user", "assistant"]);
   assert.equal(textOf(messages[0].parts), s.question);
-  assert.deepEqual(messages[1].parts.map((p) => p.type), [...s.tools.map(() => "tool"), "text"]);
+  assert.deepEqual(messages[1].parts.map((p) => p.type), [...s.tools.map(() => "tool"), "chart", "text"]);
   assert.equal(textOf(messages[1].parts), s.text);
   const [session] = (await b.request("GET", "/sessions")) as { title: string; engine: string; unread: number }[];
   assert.deepEqual([session.title, session.engine, session.unread], [s.question.slice(0, 40), "claude", 0]);
@@ -748,4 +748,22 @@ test("정적 데모 빌드는 저장소 이름 아래 주소에서 열리고, �
   assert.ok(bundle.includes(scriptFor("runway").text.split("\n")[0].replaceAll("**", "")) || bundle.includes("지금 퇴사하면 약"));
   // 서버를 부르는 코드는 남지 않는다 (첨부 파일 보기 링크만 /api를 가리키는데, 데모에는 첨부가 없다).
   assert.ok(!bundle.includes("EventSource") && !bundle.includes("sw.js") && !/fetch\(`?\/api/.test(bundle));
+});
+
+test("추천 질문의 차트가 글보다 먼저 나오고, 두 시나리오가 원장으로 계산한 수치와 같다", async () => {
+  for (const s of fixtures.demo.scripts) {
+    const { messages, events } = await ask(instant(), s.question);
+    const firstChart = events.find(e => e.type === "parts" && e.parts.some(p => p.type === "chart"));
+    assert.ok(firstChart?.type === "parts" && !textOf(firstChart.parts));
+    assert.deepEqual(messages[1].parts.find(p => p.type === "chart"), s.chart);
+    if (s.chart?.kind === "runway") {
+      assert.equal(s.chart.months, s.facts.months);
+      assert.equal(s.chart.expense, s.facts.expense);
+      assert.equal(s.chart.assets, s.facts.liquid);
+      assert.deepEqual(s.chart.comparison, { cut: s.facts.cut, months: s.facts.leanMonths });
+    } else {
+      assert.ok(s.chart && s.chart.points.length >= 2 && s.chart.points.every(p => Number.isFinite(p.value)));
+      if (s.id === "spending") assert.deepEqual(s.chart.points.map(p => p.value), [s.facts.prevSame, s.facts.spend]);
+    }
+  }
 });

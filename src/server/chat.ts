@@ -1,3 +1,4 @@
+import { chartText, type ChartPart } from "../core/chat-chart.ts";
 // 채팅 세션 실행기. 에이전트 실행은 요청과 분리된 백그라운드 작업이라
 // 연결이 끊겨도 답은 서버에서 계속 만들고, 다시 접속하면 진행 중인 답을 이어 받는다.
 //  - 답하는 중에 들어온 메시지는 대기열에 두었다가 차례대로 보낸다.
@@ -17,6 +18,7 @@ import { inlineText, resolveUploads, uploadPath, type Upload } from "./uploads.t
 
 export type Part =
   | { type: "text"; text: string }
+  | ChartPart
   /** 사용자가 붙인 파일. 화면은 이름표(사진은 작은 그림)로 보여 준다. */
   | { type: "file"; id: string; name: string; kind: Upload["kind"] }
   /**
@@ -170,7 +172,7 @@ const clock = (at: number) => new Date(at).toLocaleTimeString("ko-KR", { hour: "
 const transcript = (sessionId: string): TranscriptLine[] =>
   sessionMessages(sessionId).map((m) => ({
     role: m.role as "user" | "assistant",
-    text: m.parts.map((p) => (p.type === "text" ? p.text : p.type === "file" ? `[첨부 파일: ${p.name}]` : p.type === "ask" ? `[질문 카드: ${p.questions.map((q) => `${q.header} — ${q.question}`).join(" / ")}]` : "")).join("\n"),
+    text: m.parts.map((p) => (p.type === "text" ? p.text : p.type === "chart" ? chartText(p) : p.type === "file" ? `[첨부 파일: ${p.name}]` : p.type === "ask" ? `[질문 카드: ${p.questions.map((q) => `${q.header} — ${q.question}`).join(" / ")}]` : "")).join("\n"),
   }));
 
 /**

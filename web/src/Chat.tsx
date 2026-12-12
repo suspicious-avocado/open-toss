@@ -1,3 +1,5 @@
+import { chartText } from "../../src/core/chat-chart.ts";
+import { ChatChart, AnswerDetails } from "./ChatChart.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, openEvents, type AppState, type AskAnswer, type Message, type Part, type QueueItem, type StreamEvent, type UploadInfo } from "./api.ts";
 import { AskCard, patchAsk } from "./Ask.tsx";
@@ -179,9 +181,10 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
           // 순서대로 쌓이기만 하므로 자리 번호를 열쇠로 쓴다. 서버가 번호를 새로 매겨도 같은 말풍선이 다시 나타나는 것처럼 깜빡이지 않는다.
           <MessageView key={i} m={m} openBoard={openBoard} live={false} onAnswer={answer}
             onResume={!running && i === messages.length - 1 && sessionId ? () => { setRunning(true); void api(`/sessions/${sessionId}/resume`, { method: "POST" }).catch((e) => { setRunning(false); setError(e.message); }); } : undefined} />
-        ))}
-        {running && startedAt && <Elapsed since={startedAt} />}
-        {running && <MessageView key={messages.length} m={{ id: "live", role: "assistant", parts: liveParts }} openBoard={openBoard} live onAnswer={answer} />}
+        )).concat(running ? [
+          ...(startedAt ? [<Elapsed key="elapsed" since={startedAt} />] : []),
+          <MessageView key={messages.length} m={{ id: "live", role: "assistant", parts: liveParts }} openBoard={openBoard} live onAnswer={answer} />,
+        ] : [])}
         {error && <div className="err" style={{ marginTop: 14 }}>{error}</div>}
       </div>
 
@@ -256,8 +259,10 @@ function MessageView({ m, openBoard, live, onResume, onAnswer }: { m: Message; o
   return (
     <div className="msg">
       {groups.map((g, i) => {
-        if (g.type === "text") return <Markdown key={i} text={g.text} />;
+        if (g.type === "chart") return <ChatChart key={i} data={g} />;
+        if (g.type === "text" && g.summary) return live ? <Markdown key={i} text={g.summary} /> : <AnswerDetails key={i} summary={g.summary} text={g.text} />;
         if (g.type === "tools") return <Activity key={i} items={g.items} active={live && i === groups.length - 1} />;
+        if (g.type === "text") return <Markdown key={i} text={g.text} />;
         if (g.type === "approval") return <p key={i} className="small muted">이전 대화의 실행 요청입니다. 송금과 주문은 이 앱에서 실행하지 않습니다.</p>;
         if (g.type === "dashboard") {
           return <button key={i} className="link-card" style={{ margin: "10px 0" }} onClick={() => openBoard(g.dashboardId)}><span className="avatar" style={{ width: 32, height: 32, borderRadius: 10 }}><Icon.chart /></span><span>{g.title}</span><span>열기</span></button>;
@@ -277,7 +282,7 @@ function MessageView({ m, openBoard, live, onResume, onAnswer }: { m: Message; o
         return null;
       })}
       {live && (!groups.length || groups.at(-1)?.type === "text") && <div className="activity"><span className="spin" />작업 중…</div>}
-      {!live && m.parts.some((p) => p.type === "text") && <CopyButton text={m.parts.map((p) => (p.type === "text" ? p.text : "")).join("\n\n").trim()} />}
+      {!live && m.parts.some((p) => p.type === "text" || p.type === "chart") && <CopyButton text={m.parts.map((p) => (p.type === "text" ? p.text : p.type === "chart" ? chartText(p) : "")).filter(Boolean).join("\n\n").trim()} />}
     </div>
   );
 }

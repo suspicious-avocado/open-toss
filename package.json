@@ -8,6 +8,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "setup": "node scripts/setup.ts",
     "start": "node --disable-warning=ExperimentalWarning src/server/main.ts",
     "demo": "node --disable-warning=ExperimentalWarning scripts/demo.ts",
     "build": "vite build",

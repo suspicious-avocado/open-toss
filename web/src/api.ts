@@ -1,3 +1,4 @@
+import type { ChartPart } from "../../src/core/chat-chart.ts";
 import type { AskAnswer, AskPart, AskStatus } from "../../src/core/ask.ts";
 // 질문 카드의 모양과 규칙은 서버와 같은 파일을 쓴다 (src/core/ask.ts, 순수한 규칙만 있다).
 export type { AskAnswer, AskPart, AskQuestion, AskStatus } from "../../src/core/ask.ts";
@@ -89,7 +90,8 @@ export async function previewImportFile(file: File): Promise<ImportPreview> {
 }
 
 export type Part =
-  | { type: "text"; text: string }
+  | ChartPart
+  | { type: "text"; text: string; summary?: string }
   | { type: "file"; id: string; name: string; kind: UploadInfo["kind"] }
   // label: 진행 표시에 쓸 말을 서버가 정해 준 도구. detail: 그 옆에 보여 줄 짧은 내용(검색어, 읽는 사이트).
   | { type: "tool"; id: string; name: string; status: "start" | "done" | "error"; input?: unknown; label?: string; detail?: string }

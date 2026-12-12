@@ -169,7 +169,7 @@ clock = NOW;
 
 // ── 3. 준비된 답변: 숫자는 에이전트와 같은 도구로 계산한다 ────────────────
 type Baseline = ReturnType<typeof ledger.financialBaseline>;
-type Runway = { months: number | null; assumptions: { liquidAssets: number; monthlyExpense: number; annualRealReturn: number } };
+type Runway = { months: number | null; assumptions: { liquidAssets: number; monthlyExpense: number; monthlyIncome: number; annualRealReturn: number } };
 type Home = {
   feasible: boolean; maxLoan: number; loanLimitedBy: string; equityNeeded: number; projectedEquity: number; equityGap: number;
   requiredMonthlySaving: number; additionalMonthlySavingNeeded: number;
@@ -211,6 +211,10 @@ const loanPay = base.monthlyLoanPayments;
   const diff = thisMonth.spend - prevSame;
   script(0, {
     id: "spending", keywords: [["소비", "분석"], ["지출", "분석"], ["이번 달", "얼마"]], tools: steps("finance_overview", "query_data"),
+    chart: { type: "chart", kind: "bar", title: `이달과 지난달 소비 · 1~${through}일`, unit: "원", points: [
+      { label: `${Number(prevMonth.slice(5))}월`, value: prevSame }, { label: `${monthNo}월`, value: thisMonth.spend },
+    ] },
+    summary: `지난달 같은 기간보다 **${won(Math.abs(diff))}** ${diff > 0 ? "더 썼어요" : "덜 썼어요"}. 가장 큰 지출은 ${biggest.description} ${won(biggest.spend)}이에요.`,
     facts: { spend: thisMonth.spend, prevSame, diff: Math.abs(diff), top1: groups[0].amount, top2: groups[1].amount, top3: groups[2].amount, card: overview.cardUsage.total, biggest: biggest.spend, waitingCount: waiting.n, waiting: waiting.amount, prevTotal },
     text: [
       `${monthNo}월은 ${through}일까지 **${won(thisMonth.spend)}**을 썼어요. 지난달 같은 기간(${won(prevSame)})보다 ${won(Math.abs(diff))} ${diff > 0 ? "많아요" : "적어요"}.`,
@@ -234,6 +238,9 @@ const loanPay = base.monthlyLoanPayments;
   const lean = (await tool<Runway>("simulate_runway", { monthlyExpense: run.assumptions.monthlyExpense - cut })).months ?? fail("줄인 생존 기간이 끝없이 나옵니다.");
   script(1, {
     id: "runway", keywords: [["퇴사"], ["몇 년", "생활"], ["얼마나", "버"]], tools: steps("finance_overview", "simulate_runway"),
+    chart: { type: "chart", kind: "runway", months, assets: run.assumptions.liquidAssets, income: run.assumptions.monthlyIncome,
+      expense: run.assumptions.monthlyExpense, rate: run.assumptions.annualRealReturn, comparison: { cut, months: lean } },
+    summary: `최근 석 달(${span}) 평균 소비에 대출 상환액을 더해 계산했어요.`,
     facts: { months, leanMonths: lean, liquid: run.assumptions.liquidAssets, cash: base.cash, investments: base.investments, spend: base.avgMonthlySpend, loanPayment: loanPay, expense: run.assumptions.monthlyExpense, cut },
     text: [
       `지금 퇴사하면 약 **${duration(months)}** 동안 생활할 수 있어요.`,
@@ -286,6 +293,10 @@ let goal: DemoGoal;
   await api(`/goals/${saved.id}`, "DELETE");
   script(2, {
     id: "home", keywords: [["아파트"], ["집", "사고"], ["내 집"]], tools: steps("finance_overview", "get_profile", "simulate_home_purchase", "save_goal"), effect: "save_goal",
+    chart: { type: "chart", kind: "bar", title: `${YEARS}년 뒤 주택 구입 자금`, unit: "원", points: [
+      { label: "필요한 내 돈", value: home.equityNeeded }, { label: "예상 보유액", value: home.projectedEquity },
+    ] },
+    summary: `지금 속도로는 **${wonShort(home.equityGap)}** 모자라요. 대출 한도는 예시이며 실제 금액은 금융사 심사에 따라 달라져요.`,
     facts: { price: PRICE, gap: home.equityGap, maxLoan: home.maxLoan, equityNeeded: home.equityNeeded, networth: a.currentAssets, monthlySaving: a.monthlySaving, projected: home.projectedEquity, required: home.requiredMonthlySaving, additional: home.additionalMonthlySavingNeeded, reachable, annualIncome: a.annualIncome, loanPayment: loanPay },
     text: [
       `지금 속도로는 ${YEARS}년 안에 ${wonShort(PRICE)} 아파트를 사기 어려워요. 내 돈이 **${wonShort(home.equityGap)}** 모자라요.`,
@@ -315,6 +326,10 @@ let goal: DemoGoal;
   const fast = await pace(TARGET), slow = await pace(investing);
   script(3, {
     id: "invest", keywords: [["투자", "100만"], ["매달", "투자"], ["저축", "계획"]], tools: steps("finance_overview", "query_data", "simulate_goal"),
+    chart: { type: "chart", kind: "bar", title: "매달 투자하는 금액", unit: "원", points: [
+      { label: "현재", value: investing }, { label: "목표", value: TARGET },
+    ] },
+    summary: `지금보다 월 **${wonShort(more)}** 더 투자하면 월 ${won(free - more)}이 남는다는 추정이에요.`,
     facts: { target: TARGET, investing, more, income: base.avgMonthlyIncome, spend: base.avgMonthlySpend, surplus, saving, free, leftover: free - more, investments: base.investments, fastMonths: fast, slowMonths: slow },
     text: [
       `지금 흐름이면 생활비를 줄이지 않아도 매달 ${wonShort(TARGET)} 투자가 돼요. 증권 계좌로 보내는 돈을 ${wonShort(investing)}에서 **${wonShort(TARGET)}**으로 늘리면 돼요.`,
@@ -334,6 +349,10 @@ let goal: DemoGoal;
   const withSide = await affordable(SIDE), withDouble = await affordable(SIDE * 2);
   script(4, {
     id: "income", keywords: [["부업"], ["추가", "소득"], ["소득", "늘"]], tools: steps("list_goals", "get_profile", "simulate_home_purchase"),
+    chart: { type: "chart", kind: "bar", title: `추가 소득별 ${YEARS}년 뒤 살 수 있는 집값`, unit: "원", points: [
+      { label: "현재", value: reachable }, { label: `월 ${wonShort(SIDE)} 추가`, value: withSide }, { label: `월 ${wonShort(SIDE * 2)} 추가`, value: withDouble },
+    ] },
+    summary: `목표까지 매달 **${wonShort(home.additionalMonthlySavingNeeded)}**이 더 필요해요. 추가 소득을 전액 모으는 경우를 비교했어요.`,
     facts: { additional: home.additionalMonthlySavingNeeded, reachable, side: SIDE, withSide, withDouble },
     text: [
       `${YEARS}년 안에 ${wonShort(PRICE)} 아파트를 사려면 지금보다 매달 **${wonShort(home.additionalMonthlySavingNeeded)}**이 더 필요해요. 부업만으로 채우기는 어려운 금액이라, 부업은 살 수 있는 집값을 올리는 데 쓰는 편이 맞아요.`,
@@ -403,6 +422,8 @@ const LOAN_EXAMPLES: Candidate[] = [
       step("web_read", { url: "https://example.com/" }),
       step("simulate_borrowing"),
     ],
+    chart: { type: "chart", kind: "bar", title: "대출 경로별 금액 · 예시", unit: "원", points: path.map(s => ({ label: s.kindLabel, value: s.amount })) },
+    summary: `예시 금리로 계산한 월 상환액은 **${range(route.monthlyPayment)}**이에요. 만기에 원금 ${wonShort(route.atMaturity.max)}을 갚아야 해요. 실제 금리와 한도는 금융사 심사에 따라 달라져요.`,
     facts: {
       need: NEED, covered: route.covered,
       ...Object.fromEntries(path.flatMap((s) => [[`amount${s.order}`, s.amount], [`payMin${s.order}`, s.monthlyPayment.min], [`payMax${s.order}`, s.monthlyPayment.max]])),

@@ -1,3 +1,4 @@
+import type { ChartPart } from "../../../src/core/chat-chart.ts";
 import { demoCodexModels } from "../../../src/demo/codex-models.ts";
 // 정적 데모의 가짜 서버.
 // 설치 없이 보는 데모에는 서버가 없어서, 화면이 보내는 /api 요청을 브라우저 안에서 대신 받는다.
@@ -92,6 +93,8 @@ export type DemoScript = {
   /** 답하기 전에 차례로 보여 줄 도구 단계. */
   tools: DemoStep[];
   text: string;
+  chart?: ChartPart;
+  summary?: string;
   /** 답하면서 데이터에 생기는 변화. save_goal은 demo.goal을 목표 목록에 더한다. */
   effect?: "save_goal";
   facts: Record<string, number>;
@@ -140,7 +143,8 @@ export type DemoFixtures = {
 };
 
 export type DemoPart =
-  | { type: "text"; text: string }
+  | ChartPart
+  | { type: "text"; text: string; summary?: string }
   | { type: "tool"; id: string; name: string; status: "start" | "done" | "error"; label?: string; detail?: string }
   | AskPart
   | { type: "error"; text: string };
@@ -353,7 +357,12 @@ export function createDemoBackend(fixtures: DemoFixtures, options: DemoOptions =
       }
       if (!(await wait(420))) break play;
       const answer = script?.text ?? asking?.text ?? db.demo.fallback;
-      const said: DemoPart = { type: "text", text: "" };
+      if (script?.chart) {
+        live.parts.push(script.chart);
+        push();
+        if (streamed() && !(await wait(700))) break play;
+      }
+      const said: DemoPart = { type: "text", text: "", ...(script?.summary ? { summary: script.summary } : {}) };
       live.parts.push(said);
       if (!streamed()) { said.text = answer; push(); break play; }
       for (const piece of pieces(answer)) {

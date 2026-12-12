@@ -1,3 +1,4 @@
+import type { ChartPart } from "../core/chat-chart.ts";
 // open-toss의 도구 전체. 이 목록 하나가 MCP 서버로 노출되어
 // 앱 안의 Claude·Codex 에이전트와 외부 AI(ChatGPT, Claude 앱 등)가 같은 도구를 쓴다.
 import { z } from "zod";
@@ -19,6 +20,7 @@ import { createWebResearch, launchChrome, wrapWebContent, type WebResearchDeps }
 export type UiEvent =
   | { type: "approval"; approvalId: string }
   | { type: "dashboard"; dashboardId: string; title: string }
+  | ChartPart
   /** 질문 카드를 지금 만들고 있는 답에 끼운다. */
   | { type: "ask"; askId: string; questions: AskQuestion[]; note?: string }
   | { type: "data_changed" };
@@ -162,14 +164,35 @@ tool("add_category", "새 분류를 만든다. parentId를 주면 그 하위 분
   async (a) => ledger.addCategory(a));
 
 // ── 시뮬레이션 ────────────────────────────────────────────────────────────
-tool("simulate_runway", "지금 소득이 끊기면(퇴사 등) 몇 년 버틸 수 있는지 계산한다. 입력을 생략하면 실제 데이터의 현금+투자자산과 평균 월소비를 쓴다.",
-  { liquidAssets: z.number().optional(), monthlyExpense: z.number().optional(), monthlyIncome: z.number().optional().describe("퇴사 후에도 들어오는 월소득"), annualReturn: z.number().optional().describe("실질 연수익률, 기본 0.02") }, true,
-  async (a) => {
+tool("simulate_runway", "지금 소득이 끊기면(퇴사 등) 몇 년 버틸 수 있는지 계산한다. 입력을 생략하면 실제 데이터의 현금+투자자산과 평균 월소비를 쓴다. 채팅에서는 자산 소진 추이를 바로 보여 준다.",
+  { monthlyCut: z.number().int().positive().optional().describe("비교할 월 절약액(원). 월 지출보다 작아야 한다."), liquidAssets: z.number().optional(), monthlyExpense: z.number().optional(), monthlyIncome: z.number().optional().describe("퇴사 후에도 들어오는 월소득"), annualReturn: z.number().optional().describe("실질 연수익률, 기본 0.02") }, true,
+  async ({ monthlyCut, ...a }, ctx) => {
     const b = ledger.financialBaseline();
     const monthlyExpense = a.monthlyExpense ?? b.avgMonthlySpend + b.monthlyLoanPayments;
     if (monthlyExpense <= 0) throw new Error("월 지출을 알 수 없습니다. 먼저 거래내역을 수집하거나 monthlyExpense를 주세요.");
-    return sim.simulateRunway({ ...a, liquidAssets: a.liquidAssets ?? b.cash + b.investments, monthlyExpense });
+    const input = { ...a, liquidAssets: a.liquidAssets ?? b.cash + b.investments, monthlyExpense };
+    const result = sim.simulateRunway(input);
+    const alt = monthlyCut && monthlyCut < monthlyExpense
+      ? sim.simulateRunway({ ...input, monthlyExpense: monthlyExpense - monthlyCut }) : undefined;
+    const { monthlyIncome: income, annualRealReturn: rate } = result.assumptions;
+    const shown = !!ctx.sessionId && result.months !== null && result.months > 0 && rate > -1 && ctx.emit({
+      type: "chart", kind: "runway", assets: input.liquidAssets, expense: monthlyExpense, income, rate, months: result.months,
+      ...(monthlyCut && alt?.months ? { comparison: { cut: monthlyCut, months: alt.months } } : {}),
+    }) === true;
+    if (!ctx.sessionId && !monthlyCut) return result;
+    return { ...result, chartShown: shown, ...(monthlyCut ? { comparison: alt ?? "절약액이 월 지출 이상이라 비교하지 못했습니다." } : {}) };
   });
+
+// 채팅의 답변에 숫자만 담는다. 실행할 코드나 그림 주소는 받지 않는다.
+tool("show_chart", "조회·계산한 숫자를 설명 전에 차트로 보여 준다. 항목 비교는 bar, 시간 순서의 추이는 line. 금액은 원, 비율은 % 단위다. 같은 단위의 값만 담는다.",
+  {
+    title: z.string().trim().min(1).max(48), kind: z.enum(["bar", "line"]), unit: z.enum(["원", "개월", "건", "%", "명", "회"]),
+    points: z.array(z.object({ label: z.string().trim().min(1).max(20), value: z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER) })).min(2).max(12),
+  }, true, async (a, ctx) => {
+    if (new Set(a.points.map(p => p.label)).size !== a.points.length) throw new Error("차트의 항목 이름을 서로 다르게 적어 주세요.");
+    if (!ctx.sessionId || ctx.emit({ type: "chart", ...a }) !== true) throw new Error("채팅에 차트를 표시하지 못했습니다. 글로 설명하세요.");
+    return { shown: true, message: "차트를 표시했습니다. 숫자를 반복하지 말고 결론과 가정만 짧게 설명하세요." };
+  }, { interactive: true, label: "차트 그리기" });
 
 tool("simulate_retirement", "목표 은퇴 나이에 필요한 자산과 지금부터 필요한 월 저축액을 계산한다. 나이는 반드시 사용자에게 확인된 값을 쓴다.",
   { currentAge: z.number(), retireAge: z.number(), monthlyExpenseInRetirement: z.number().optional().describe("현재 가치 기준 은퇴 후 월 생활비. 생략 시 현재 평균 월소비"),
