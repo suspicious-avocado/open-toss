@@ -151,6 +151,9 @@ addColumn("chat_session", "unread", "INTEGER NOT NULL DEFAULT 0");
 addColumn("networth_snapshot", "property", "INTEGER NOT NULL DEFAULT 0");
 addColumn("chat_message", "client_id", "TEXT");
 addColumn("chat_queue", "attachments", "TEXT");
+// 미니앱: 대시보드에 입력값·원장 값·아이콘(meta)과 사용자가 정한 입력값(state)을 더한다.
+addColumn("dashboard", "meta", "TEXT");
+addColumn("dashboard", "state", "TEXT");
 
 const seed = db.prepare(
   "INSERT OR IGNORE INTO category (id, parent_id, name, kind, description, is_seed, sort) VALUES (?, ?, ?, ?, ?, 1, ?)",

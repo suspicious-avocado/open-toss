@@ -13,12 +13,13 @@ import {
 } from "../agent/runs.ts";
 import { realEstate, toolStep, webResearch, type UiEvent } from "../agent/tools.ts";
 import { asksIn, closeOpenAsks, markAnswered, prepareAnswer, type AskAnswer, type AskPart, type AskStatus } from "../core/ask.ts";
+import type { CardsPart } from "../core/cards.ts";
 import { settings } from "./settings.ts";
 import { inlineText, resolveUploads, uploadPath, type Upload } from "./uploads.ts";
 
 export type Part =
-  | { type: "text"; text: string }
   | ChartPart
+  | { type: "text"; text: string }
   /** 사용자가 붙인 파일. 화면은 이름표(사진은 작은 그림)로 보여 준다. */
   | { type: "file"; id: string; name: string; kind: Upload["kind"] }
   /**
@@ -30,6 +31,8 @@ export type Part =
   | { type: "dashboard"; dashboardId: string; title: string }
   /** 에이전트가 띄운 질문 카드. 상태와 (답했으면) 답이 함께 남는다. */
   | AskPart
+  /** 에이전트가 웹에서 찾은 것을 보여 주는 카드 묶음 (show_cards). */
+  | CardsPart
   /** open-toss가 덧붙이는 안내 (엔진 전환 이유 등). 에이전트에게는 보내지 않는다. */
   | { type: "note"; text: string }
   /** 서버가 꺼져 답이 여기서 끊겼다는 표시. 화면은 '이어서 하기'를 보여 준다. */
@@ -172,7 +175,8 @@ const clock = (at: number) => new Date(at).toLocaleTimeString("ko-KR", { hour: "
 const transcript = (sessionId: string): TranscriptLine[] =>
   sessionMessages(sessionId).map((m) => ({
     role: m.role as "user" | "assistant",
-    text: m.parts.map((p) => (p.type === "text" ? p.text : p.type === "chart" ? chartText(p) : p.type === "file" ? `[첨부 파일: ${p.name}]` : p.type === "ask" ? `[질문 카드: ${p.questions.map((q) => `${q.header} — ${q.question}`).join(" / ")}]` : "")).join("\n"),
+    text: m.parts.map((p) => (p.type === "text" ? p.text : p.type === "file" ? `[첨부 파일: ${p.name}]` : p.type === "ask" ? `[질문 카드: ${p.questions.map((q) => `${q.header} — ${q.question}`).join(" / ")}]`
+      : p.type === "chart" ? chartText(p) : p.type === "cards" ? `[카드: ${p.cards.map((c) => `${c.title}${c.subtitle ? ` — ${c.subtitle}` : ""} (${c.url})`).join(" / ")}]` : "")).join("\n"),
   }));
 
 /**

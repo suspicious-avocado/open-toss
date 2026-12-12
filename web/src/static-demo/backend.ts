@@ -11,6 +11,9 @@ import { demoCodexModels } from "../../../src/demo/codex-models.ts";
 // DOM을 쓰지 않는다. Node에서 그대로 불러 테스트한다(tests/static-demo.test.ts).
 
 import { AskError, asksIn, closeOpenAsks, markAnswered, prepareAnswer, type AskAnswer, type AskPart, type AskQuestion, type AskStatus } from "../../../src/core/ask.ts";
+import { findInsights } from "../../../src/core/insights.ts";
+import { APP_CATALOG } from "../../../src/core/app-catalog.ts";
+import { cleanInput, type AppInput } from "../../../src/core/apps.ts";
 import { DEMO_UNAVAILABLE } from "./labels.ts";
 
 export { DEMO_UNAVAILABLE };
@@ -61,7 +64,9 @@ export type DemoGoal = {
   note: string | null; created_at: string; currentNetworth: number; progress: number; monthsLeft: number;
   checkins: { month: string; networth: number; saved: number }[];
 };
-export type DemoBoard = { id: string; title: string; widgets: Row[] };
+type DemoBoardInput = Omit<AppInput, "value"> & { value: number | null; default: number | null; set: boolean };
+/** /dashboards/:id의 답. 미니앱이면 입력과 원장 값이 함께 있다 (옛 대시보드에는 없다). */
+export type DemoBoard = { id: string; title: string; widgets: Row[]; about?: string | null; icon?: string | null; tone?: string | null; values?: Record<string, number | null>; inputs?: DemoBoardInput[] };
 export type DemoAlert = { id: string; name: string; op: string; threshold: number; message: string; enabled: number; last_value: number | null; last_state: number; last_checked_at: string | null };
 export type DemoNotification = { id: string; alert_id: string | null; title: string; body: string; created_at: string; read: number };
 export type DemoRoutine = {
@@ -92,9 +97,9 @@ export type DemoScript = {
   keywords: string[][];
   /** 답하기 전에 차례로 보여 줄 도구 단계. */
   tools: DemoStep[];
-  text: string;
   chart?: ChartPart;
   summary?: string;
+  text: string;
   /** 답하면서 데이터에 생기는 변화. save_goal은 demo.goal을 목표 목록에 더한다. */
   effect?: "save_goal";
   facts: Record<string, number>;
@@ -112,9 +117,11 @@ export type DemoFixtures = {
   /** 달('YYYY-MM')마다의 /cards 답. */
   cards: Record<string, DemoCardUsage>;
   goals: DemoGoal[];
-  dashboards: { id: string; title: string; widgetCount: number }[];
+  dashboards: { id: string; title: string; widgetCount: number; about?: string | null; icon?: string | null; tone?: string | null; template?: string | null; interactive?: boolean }[];
   /** 대시보드 id마다의 /dashboards/:id 답. */
   boards: Record<string, DemoBoard>;
+  /** 기본 미니앱마다, 보드에 더했을 때의 /dashboards/:id 답. "미니앱 추가"는 이것을 보드에 복사한다. */
+  apps?: Record<string, DemoBoard>;
   alerts: DemoAlert[];
   notifications: DemoNotification[];
   routines: DemoRoutine[];
@@ -356,12 +363,12 @@ export function createDemoBackend(fixtures: DemoFixtures, options: DemoOptions =
         push();
       }
       if (!(await wait(420))) break play;
-      const answer = script?.text ?? asking?.text ?? db.demo.fallback;
       if (script?.chart) {
         live.parts.push(script.chart);
         push();
         if (streamed() && !(await wait(700))) break play;
       }
+      const answer = script?.text ?? asking?.text ?? db.demo.fallback;
       const said: DemoPart = { type: "text", text: "", ...(script?.summary ? { summary: script.summary } : {}) };
       live.parts.push(said);
       if (!streamed()) { said.text = answer; push(); break play; }
@@ -434,6 +441,9 @@ export function createDemoBackend(fixtures: DemoFixtures, options: DemoOptions =
 
   // 데이터
   route("GET", "/overview", () => db.overview);
+  // 발견: 서버와 같은 계산(core/insights.ts)을 이 화면의 가짜 거래로 돌린다.
+  route("GET", "/insights", () => findInsights({ txns: db.transactions, cash: db.overview.cash, investments: db.overview.investments, property: db.overview.property, liabilities: db.overview.liabilities }));
+  route("POST", "/insights/refresh", unavailable);
   route("GET", "/categories", () => db.categories);
   route("GET", "/transactions", ({ query }) => {
     const text = query.get("q")?.toLowerCase();
@@ -496,6 +506,32 @@ export function createDemoBackend(fixtures: DemoFixtures, options: DemoOptions =
     return board;
   });
   route("DELETE", "/dashboards/:id", ({ params }) => (remove(db.dashboards, params[0]), { ok: true }));
+  // 미니앱: 기본 목록은 서버와 같은 정의(core/app-catalog.ts)이고, 더하면 미리 계산해 둔 화면을 보드에 복사한다.
+  // 입력값은 이 화면 안에서만 기억한다. 계산 조각은 화면이 서버와 같은 규칙(core/apps.ts)으로 직접 계산한다.
+  route("GET", "/apps/catalog", () => APP_CATALOG.map((t) => ({ template: t.template, title: t.title, about: t.about ?? null, icon: t.icon ?? null, tone: t.tone ?? null })));
+  route("POST", "/dashboards", ({ body }) => {
+    const found = APP_CATALOG.find((t) => t.template === body.template);
+    const ready = found && db.apps?.[found.template];
+    if (!found || !ready) throw new DemoError(400, "그런 기본 미니앱은 없습니다.");
+    const id = `dash_demo_${found.template}_${db.dashboards.length + 1}`;
+    db.boards[id] = { ...clone(ready), id };
+    db.dashboards.push({ id, title: found.title, widgetCount: found.blocks.length, about: found.about ?? null, icon: found.icon ?? null, tone: found.tone ?? null, template: found.template, interactive: found.inputs.length > 0 });
+    return { id, title: found.title, widgetCount: found.blocks.length };
+  });
+  route("PATCH", "/dashboards/:id/inputs", ({ params, body }) => {
+    const board = db.dashboards.some((d) => d.id === params[0]) ? db.boards[params[0]] : undefined;
+    if (!board) throw new DemoError(400, "대시보드를 찾을 수 없습니다.");
+    for (const [key, raw] of Object.entries(body)) {
+      const input = board.inputs?.find((i) => i.key === key);
+      if (!input) throw new DemoError(400, `"${key}"라는 입력은 이 미니앱에 없습니다.`);
+      try {
+        // null은 기본값으로 되돌리기다.
+        if (raw === null) { input.value = input.default; input.set = false; }
+        else { input.value = cleanInput({ ...input, value: 0 }, raw); input.set = true; }
+      } catch (e) { throw new DemoError(400, (e as Error).message); }
+    }
+    return board;
+  });
   route("GET", "/alerts", () => db.alerts);
   route("PATCH", "/alerts/:id", ({ params, body }) => {
     const alert = db.alerts.find((a) => a.id === params[0]);

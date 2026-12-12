@@ -1,6 +1,9 @@
 // 정적 데모(설치 없이 보는 화면): 가짜 데이터를 만드는 스크립트, 브라우저 안의 가짜 서버, 준비된 답변, 빌드 결과.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { findInsights, type InsightReport } from "../src/core/insights.ts";
+import { APP_CATALOG } from "../src/core/app-catalog.ts";
+import { envOf, evaluateBlock } from "../src/core/apps.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -127,6 +130,59 @@ test("가짜 데이터의 요약 값은 거래 목록에서 다시 계산한 값
   assert.equal(o.networth, o.cash + o.investments + o.property - o.liabilities);
   const sorted = [...fixtures.transactions].sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
   assert.deepEqual(fixtures.transactions.map((t) => t.occurred_at), sorted.map((t) => t.occurred_at));
+});
+
+// ── 가짜 서버: 미니앱 ─────────────────────────────────────────────────────
+test("가짜 서버의 미니앱: 기본 목록에서 더하면 미리 계산해 둔 화면이 보드에 생기고, 입력값은 이 화면 안에서만 기억한다", async () => {
+  const b = instant();
+  const catalog = (await b.request("GET", "/apps/catalog")) as { template: string; title: string; about: string }[];
+  assert.deepEqual(catalog.map((t) => t.template), APP_CATALOG.map((t) => t.template));
+  // 기본 미니앱마다 실제 서버가 계산한 화면이 준비돼 있고, 조회에 실패한 조각이 없다.
+  assert.deepEqual(Object.keys(fixtures.apps ?? {}), APP_CATALOG.map((t) => t.template));
+  for (const t of APP_CATALOG) assert.ok(fixtures.apps![t.template].widgets.length === t.blocks.length && fixtures.apps![t.template].widgets.every((w) => !w.error), t.template);
+
+  const made = (await b.request("POST", "/dashboards", { template: "budget" })) as { id: string };
+  const list = (await b.request("GET", "/dashboards")) as DemoFixtures["dashboards"];
+  assert.equal(list.length, fixtures.dashboards.length + 1);
+  assert.deepEqual([list.at(-1)!.id, list.at(-1)!.template, list.at(-1)!.interactive], [made.id, "budget", true]);
+  const board = (await b.request("GET", `/dashboards/${made.id}`)) as NonNullable<DemoFixtures["apps"]>[string];
+  assert.deepEqual({ ...board, id: "" }, { ...fixtures.apps!.budget, id: "" });
+
+  // 계산 조각은 화면이 서버와 같은 규칙으로 계산한다: 남은 예산 = 예산 − 이번 달 쓴 돈.
+  const left = board.widgets.find((w) => w.title === "남은 예산") as never;
+  const envWith = (now: typeof board) => envOf({ inputs: [] }, { ...now.values, ...Object.fromEntries(now.inputs!.map((i) => [i.key, i.value])) }, {});
+  const budget = board.inputs!.find((i) => i.key === "budget")!;
+  assert.ok(budget.value !== null && budget.value === budget.default && !budget.set);
+  assert.deepEqual(evaluateBlock(left, envWith(board)), { value: budget.value! - board.values!.spent! });
+
+  // 입력을 바꾸면 그 값으로 계산되고, null을 보내면 기본값으로 돌아간다.
+  const changed = (await b.request("PATCH", `/dashboards/${made.id}/inputs`, { budget: 1_000_000 })) as typeof board;
+  assert.deepEqual([changed.inputs![0].value, changed.inputs![0].set], [1_000_000, true]);
+  assert.deepEqual(evaluateBlock(left, envWith(changed)), { value: 1_000_000 - board.values!.spent! });
+  assert.deepEqual(await b.request("GET", `/dashboards/${made.id}`), changed);
+  const reset = (await b.request("PATCH", `/dashboards/${made.id}/inputs`, { budget: null })) as typeof board;
+  assert.deepEqual([reset.inputs![0].value, reset.inputs![0].set], [budget.default, false]);
+  assert.equal((await rejects(b.request("PATCH", `/dashboards/${made.id}/inputs`, { nope: 1 }))).message, '"nope"라는 입력은 이 미니앱에 없습니다.');
+  assert.equal((await rejects(b.request("POST", "/dashboards", { template: "none" }))).message, "그런 기본 미니앱은 없습니다.");
+  // 새로 연 화면에는 남지 않는다.
+  assert.equal(((await instant().request("GET", "/dashboards")) as unknown[]).length, fixtures.dashboards.length);
+});
+
+// ── 가짜 서버: 발견 ───────────────────────────────────────────────────────
+test("가짜 서버의 발견은 서버와 같은 계산을 가짜 거래로 돌린 것이고, 분류를 바꾸면 따라 바뀐다", async () => {
+  const b = instant();
+  const o = fixtures.overview;
+  const first = (await b.request("GET", "/insights")) as InsightReport;
+  assert.deepEqual(first, findInsights({ txns: fixtures.transactions, cash: o.cash, investments: o.investments, property: o.property, liabilities: o.liabilities }));
+  // 데모를 처음 연 사람이 볼 것이 넉넉히 있다: 발견이 다섯 가지 이상이고 저마다 계산 방법이 있다.
+  assert.equal(first.txnCount, fixtures.transactions.length);
+  assert.ok(first.insights.length >= 5 && first.insights.every((i) => i.title && i.how && i.ask), first.insights.map((i) => i.id).join(","));
+  // 매달 나가는 결제 하나를 이체로 바꾸면 그 발견의 건수가 줄어든다.
+  const recurring = first.insights.find((i) => i.id === "recurring")!;
+  const name = recurring.evidence[0].description;
+  for (const t of fixtures.transactions.filter((x) => x.description === name)) await b.request("PATCH", `/transactions/${t.id}`, { categoryId: "transfer.self" });
+  const second = (await b.request("GET", "/insights")) as InsightReport;
+  assert.equal(second.insights.find((i) => i.id === "recurring")?.evidenceCount ?? 0, recurring.evidenceCount - 1);
 });
 
 // ── 가짜 서버: 조회 ───────────────────────────────────────────────────────

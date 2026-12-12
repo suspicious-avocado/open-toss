@@ -20,6 +20,9 @@ import { collectStatus, onCollected, refreshCredentialStatus, runIbkCollect } fr
 import { startIbkSchedule } from "../collect/schedule.ts";
 import { MAX_FILE_BYTES } from "../collect/tabular.ts";
 import { seedDemoLedger } from "../demo/seed.ts";
+import { announceInsights } from "./insight-news.ts";
+import { findingsDue, insightReportFor } from "./insight-findings.ts";
+import { APP_CATALOG } from "../core/app-catalog.ts";
 import { autostartStatus, disableAutostart, enableAutostart } from "./autostart.ts";
 import * as chat from "./chat.ts";
 import { AskError } from "../core/ask.ts";
@@ -256,6 +259,9 @@ route("POST", "/api/pair/claim", ({ req, res, body }) => {
 
 // ── 데이터 ────────────────────────────────────────────────────────────────
 route("GET", "/api/overview", () => ledger.overview());
+route("GET", "/api/insights", () => insightReportFor(jobs.findingsRunning()));
+// 사용자가 직접 "AI로 찾기"를 눌렀을 때. 이미 찾는 중이면 그 실행을 돌려준다.
+route("POST", "/api/insights/refresh", () => jobs.findFindings("manual"));
 route("GET", "/api/categories", () => ledger.categories());
 route("GET", "/api/transactions", ({ url }) => {
   const q = url.searchParams;
@@ -325,7 +331,11 @@ route("DELETE", "/api/assets/:id", ({ params }) => {
 // ── 목표·대시보드·알림 ───────────────────────────────────────────────────
 route("GET", "/api/goals", () => boards.listGoals());
 route("DELETE", "/api/goals/:id", ({ params }) => (run("DELETE FROM goal WHERE id = ?", params[0]), { ok: true }));
-route("GET", "/api/dashboards", () => boards.listDashboards().map((d) => ({ id: d.id, title: d.title, widgetCount: d.widgets.length })));
+route("GET", "/api/dashboards", () => boards.dashboardCards());
+// 미니앱: 기본 목록에서 골라 내 보드에 더하고, 화면에서 바꾼 입력값을 적어 둔다.
+route("GET", "/api/apps/catalog", () => APP_CATALOG.map((t) => ({ template: t.template, title: t.title, about: t.about ?? null, icon: t.icon ?? null, tone: t.tone ?? null })));
+route("POST", "/api/dashboards", ({ body }) => boards.addFromCatalog(String(body?.template ?? "")));
+route("PATCH", "/api/dashboards/:id/inputs", ({ params, body }) => boards.setDashboardInputs(params[0], body ?? {}));
 route("GET", "/api/dashboards/:id", ({ params }) => boards.dashboardData(params[0]));
 route("DELETE", "/api/dashboards/:id", ({ params }) => (run("DELETE FROM dashboard WHERE id = ?", params[0]), { ok: true }));
 route("GET", "/api/alerts", () => all("SELECT id, name, op, threshold, message, enabled, last_value, last_state, last_checked_at FROM alert ORDER BY created_at"));
@@ -543,6 +553,8 @@ async function syncListeners() {
 
 // 알림 조건은 수집 직후 외에도 주기적으로 평가한다 (날짜가 바뀌어 조건이 달라질 수 있으므로).
 setInterval(() => { try { boards.evaluateAlerts(); } catch { /* 다음 주기에 다시 */ } }, 10 * 60_000).unref();
+// 수집과 자동 분류가 끝난 뒤의 내역으로 새 발견이 생겼는지 본다. 데모의 가짜 원장으로는 알리지 않는다.
+if (!DEMO) setInterval(() => { try { announceInsights(); } catch { /* 다음 주기에 다시 */ } }, 10 * 60_000).unref();
 // Tailscale이 나중에 켜지거나 주소가 바뀌어도 따라간다.
 setInterval(() => void syncListeners(), 30_000).unref();
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { try { registry.flush(); } catch { /* 종료 중 */ } process.exit(0); });
@@ -556,7 +568,19 @@ chat.recover();
 onCollected(({ inserted, finishedAt }) => {
   // 같은 수집으로 두 번 돌지 않게 수집 시각을 표시로 쓴다.
   if (inserted > 0 && settings().autoClassify) jobs.classifyPending("event", `collect:${finishedAt}`);
+  // 분류 작업 뒤에 줄을 서므로, 분류가 끝난 내역으로 발견을 찾는다.
+  autoFindings();
 });
+/**
+ * AI 발견을 알아서 찾을 때: 거래가 있는데 아직 찾은 적이 없거나, 일주일이 지났고 그동안 내역이 늘었을 때. 하루에 한 번까지만 시도한다.
+ * 거래를 AI에 자동으로 보내는 일이므로 자동 분류와 같은 설정을 따른다. 데모의 가짜 원장으로는 알아서 돌지 않는다.
+ */
+function autoFindings() {
+  try { if (!DEMO && settings().autoClassify && findingsDue()) jobs.findFindings("event", `findings:${ledger.today()}`); } catch { /* 다음 주기에 다시 */ }
+}
+jobs.onFindingsDone((result) => { if (result.status === "completed") { try { announceInsights(); } catch { /* 알림은 다음 주기에 */ } } });
+setInterval(autoFindings, 10 * 60_000).unref();
+setTimeout(autoFindings, 5_000).unref();
 jobs.onRoutineDone(({ title, text, result }) => {
   // 루틴 결과는 알림으로 먼저 보이고, 전체 내용은 새 대화로 남아 그 자리에서 이어 물을 수 있다.
   boards.notify(title, result.status === "completed" ? text.slice(0, 280) : "이번 실행은 끝내지 못했습니다. 설정의 에이전트 활동에서 이유를 볼 수 있어요.");

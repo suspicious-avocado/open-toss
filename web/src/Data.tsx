@@ -4,7 +4,9 @@ import { Assets, type AssetItem, type SectionId } from "./Assets.tsx";
 import { BellButton } from "./Bell.tsx";
 import { Cards, type CardUsage } from "./Cards.tsx";
 import { CategoryMark, InstitutionMark, TxnMark } from "./marks.tsx";
-import { Avatar, CountUp, HBars, Icon, SeriesChart, Sheet, Skeleton } from "./ui.tsx";
+import { Avatar, CountUp, HBars, Icon, PairChart, PairLegend, Sheet, Skeleton } from "./ui.tsx";
+import { ImportCard } from "./Import.tsx";
+import { FirstAnalysis, firstAnalysisDue, InsightHomeCard, InsightsView, useInsights } from "./Insights.tsx";
 
 export type Overview = {
   networth: number; cash: number; investments: number; liabilities: number; property: number; month: string;
@@ -39,9 +41,15 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
   const [collectMsg, setCollectMsg] = useState("");
   const [shown, setShown] = useState(TXN_PAGE);
   const [classifyMsg, setClassifyMsg] = useState("");
-  // 상세 화면. 자산 상세는 어느 구역부터 보여 줄지 담고("all"은 맨 위부터), 카드 상세는 "cards".
-  const [detail, setDetail] = useState<SectionId | "all" | "cards" | null>(null);
-  const openDetail = (section: SectionId | "all" | "cards") => {
+  // 상세 화면. 자산 상세는 어느 구역부터 보여 줄지 담고("all"은 맨 위부터), 카드 상세는 "cards", 발견은 "insights".
+  const [detail, setDetail] = useState<SectionId | "all" | "cards" | "insights" | null>(null);
+  // 발견: 거래에서 찾은 사실들. 처음 생겼을 때 한 번은 첫 분석 화면으로 알린다.
+  const { report, reload: reloadInsights } = useInsights(version);
+  const [firstRun, setFirstRun] = useState(false);
+  const insightStart = useRef<string | undefined>(undefined); // 홈 카드에서 누른 발견. 발견 화면이 그것부터 연다
+  const firstClosed = useRef(false); // 이번에 한 번 닫았으면(기다리다 나갔어도) 다시 덮지 않는다
+  useEffect(() => { if (!firstClosed.current && firstAnalysisDue(report)) setFirstRun(true); }, [report]);
+  const openDetail = (section: SectionId | "all" | "cards" | "insights") => {
     // 폰의 뒤로 가기로 상세 화면만 닫히도록 방문 기록을 한 칸 쌓는다.
     history.pushState({ ot: section === "cards" ? "cards" : "assets" }, "");
     setDetail(section);
@@ -71,8 +79,11 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
 
   if (error) return <div className="view"><div className="scroll"><div className="err" style={{ marginTop: 16 }}>{error}</div></div></div>;
   if (!o) return <Skeleton title="내 자산" />;
+  if (detail === "insights" && report) {
+    return <InsightsView report={report} start={insightStart.current} onBack={() => history.back()} ask={ask} onRefresh={async () => { await api("/insights/refresh", { method: "POST" }); reloadInsights(); }} />;
+  }
   if (detail === "cards") return <Cards initial={o.cardUsage} version={version} onBack={() => history.back()} />;
-  if (detail) return <Assets o={o} start={detail === "all" ? null : detail} onBack={() => history.back()} onChanged={onChanged} />;
+  if (detail && detail !== "insights") return <Assets o={o} start={detail === "all" ? null : detail} onBack={() => history.back()} onChanged={onChanged} />;
   // 카드는 자산이 아니라 쓴 돈이므로 계좌 목록에 섞지 않고, 아래 "카드값" 줄과 카드 상세에서 따로 보여 준다.
   const assetAccounts = o.accounts.filter((a) => a.kind !== "loan" && a.kind !== "card");
   const cards = o.cardUsage.cards;
@@ -91,6 +102,8 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
           {mode === "live" && <div><button className="btn primary" onClick={() => void collectNow()}>지금 수집</button></div>}
           {collectMsg && <p className="small" style={{ marginTop: 10 }}>{collectMsg}</p>}
         </div>
+        {/* 인증서를 준비하기 전에도 내려받은 카드·은행 내역 파일 하나로 먼저 써 볼 수 있다. */}
+        {mode === "live" && <div style={{ padding: "0 16px" }}><ImportCard /></div>}
       </div>
     );
   }
@@ -106,6 +119,8 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
         <BellButton />
       </header>
       <div className="scroll">
+        {/* 새 발견이 올라오면(찾은 때가 바뀌면) 카드를 새로 그려 나타나는 움직임을 다시 보여 준다. */}
+        <InsightHomeCard key={report?.ai?.at ?? "rules"} report={report} onOpen={(id) => { insightStart.current = id; openDetail("insights"); }} />
         <div className="card">
           <div className="hero-label">순자산</div>
           <div className="hero"><CountUp value={o.networth} format={won} /></div>
@@ -206,8 +221,8 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
         )}
 
         <div className="card">
-          <div className="card-title" style={{ paddingTop: 0 }}>월별 소비</div>
-          <SeriesChart kind="bar" data={o.monthly.map((m) => ({ label: m.month, value: m.spend }))} />
+          <div className="card-title" style={{ paddingTop: 0 }}>월별 수입·지출<PairLegend /></div>
+          <PairChart data={o.monthly.map((m) => ({ label: m.month, income: m.income, spend: m.spend }))} />
         </div>
 
         <div className="card">
@@ -247,6 +262,7 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
         </div>
       </div>
 
+      {firstRun && report && <FirstAnalysis report={report} onDone={(open) => { firstClosed.current = true; setFirstRun(false); if (open) { insightStart.current = undefined; openDetail("insights"); } }} />}
       {editing && (
         <Sheet title="분류 바꾸기" onClose={() => setEditing(null)}>{(close) => <>
           <p className="small muted" style={{ marginBottom: 12 }}>

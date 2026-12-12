@@ -1,5 +1,5 @@
 // 공용 UI 조각: 아이콘, 시트, 스위치, 마크다운, 차트.
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { num, won, wonShort } from "./api.ts";
 
 const I = (d: string) => () => (
@@ -28,6 +28,9 @@ export const Icon = {
   file: I("M7 3.500h7l4 4V19a1.500 1.500 0 0 1-1.500 1.500h-9.500A1.500 1.500 0 0 1 5.500 19V5A1.500 1.500 0 0 1 7 3.500zM14 3.500V8h4"),
   mic: I("M12 4a2.500 2.500 0 0 1 2.500 2.500v5a2.500 2.500 0 0 1-5 0v-5A2.500 2.500 0 0 1 12 4zM6.500 11.500a5.500 5.500 0 0 0 11 0M12 17v3"),
   chevronDown: I("M6 9l6 6 6-6"),
+  sparkle: I("M11 4l1.700 4.300L17 10l-4.300 1.700L11 16l-1.700-4.300L5 10l4.300-1.700zM18 14.500l.900 2.100 2.100.900-2.100.900-.900 2.100-.900-2.100-2.100-.900 2.100-.900z"),
+  external: I("M13 5h6v6M19 5l-8 8M10 7H6.500A1.500 1.500 0 0 0 5 8.500v9A1.500 1.500 0 0 0 6.500 19h9a1.500 1.500 0 0 0 1.500-1.500V14"),
+  image: I("M5.500 5h13A1.500 1.500 0 0 1 20 6.500v11a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 17.500v-11A1.500 1.500 0 0 1 5.500 5zM4 16l4.500-4.500 3.500 3.500 3-3 5 5M9 9.500h.01"),
   copy: I("M9 9h10v11H9zM5 15V4h10"),
   sendNow: I("M20 4L4 11l6 2.500L12.500 20zM10 13.500L20 4"),
   install: I("M12 4v10M8 10.500l4 4 4-4M5 18.500h14"),
@@ -181,12 +184,26 @@ export const Switch = ({ on, onChange, label, disabled }: { on: boolean; onChang
   <button className="switch" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} />
 );
 
-// ── 마크다운 (채팅 답변용 최소 구현: 문단, 목록, 제목, 표, 굵게, 코드) ──────
+// ── 마크다운 (채팅 답변용 최소 구현: 문단, 목록, 제목, 표, 굵게, 코드, 링크) ──
+// 링크는 http·https 주소만 받고 새 창으로 연다. 열린 페이지가 이 앱의 창을 건드리거나 어디서 왔는지 알지 못하게 한다.
+const OUT = { target: "_blank", rel: "noopener noreferrer" } as const;
+const LINK = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/;
+const BARE = /^https?:\/\//;
+/** 주소를 읽기 좋게 보여 준다 (%EC%84… 대신 한글). */
+const readable = (url: string) => { try { return decodeURI(url); } catch { return url; } };
 function inline(text: string): ReactNode[] {
-  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((t, i) =>
-    t.startsWith("**") && t.endsWith("**") ? <strong key={i}>{t.slice(2, -2)}</strong>
-      : t.startsWith("`") && t.endsWith("`") ? <code key={i}>{t.slice(1, -1)}</code> : t,
-  );
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>"'`)\]]+)/g).map((t, i) => {
+    if (t.startsWith("**") && t.endsWith("**")) return <strong key={i}>{inline(t.slice(2, -2))}</strong>;
+    if (t.startsWith("`") && t.endsWith("`")) return <code key={i}>{t.slice(1, -1)}</code>;
+    const link = LINK.exec(t);
+    if (link) return <a key={i} href={link[2]} {...OUT}>{inline(link[1])}</a>;
+    if (BARE.test(t)) {
+      // 주소 바로 뒤에 붙은 문장 부호는 주소가 아니다.
+      const url = t.replace(/[.,;:!?…]+$/u, "");
+      return <Fragment key={i}><a href={url} {...OUT}>{readable(url)}</a>{t.slice(url.length)}</Fragment>;
+    }
+    return t;
+  });
 }
 const cells = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
 
@@ -223,6 +240,12 @@ export function Markdown({ text }: { text: string }) {
     let j = i;
     for (; j < lines.length && lines[j].trim() && !/^(#{1,4}\s|\s*[-*•]\s|\s*\d+[.)]\s|\s*\|)/.test(lines[j]); j++) para.push(lines[j]);
     if (j === i) { para.push(line); j++; }
+    // 한 줄에 링크만 있으면 누르기 쉬운 버튼으로 보여 준다.
+    const only = para.length === 1 ? LINK.exec(para[0].trim()) : null;
+    if (only) {
+      out.push(<p key={i}><a className="btn small weak" href={only[2]} {...OUT}>{only[1]}<Icon.external /></a></p>);
+      i = j; continue;
+    }
     out.push(<p key={i}>{para.flatMap((l, k) => (k ? [<br key={`b${k}`} />, ...inline(l)] : inline(l)))}</p>);
     i = j;
   }
@@ -284,8 +307,61 @@ export function SeriesChart({ data, kind, format, picked, onPick }: { data: Poin
   );
 }
 
+export type Pair = { label: string; income: number; spend: number };
+export const PAIR_NAMES = { income: "수입", spend: "지출" } as const;
+
+/** 달마다 수입(파랑)과 지출(빨강)을 나란히 세운 막대. 두 계열이라 범례(`PairLegend`)를 제목 옆에 둔다. */
+export function PairChart({ data, format }: { data: Pair[]; format?: Fmt }) {
+  const [hover, setHover] = useState<number | null>(null);
+  if (!data.length) return <p className="muted small">표시할 데이터가 없습니다.</p>;
+  // 두 막대가 왼쪽 끝까지 오므로 최댓값 글자와 겹치지 않게 위를 한 줄 비운다.
+  const W = 320, H = 158, padL = 4, padR = 4, padT = 18, padB = 22;
+  const all = data.flatMap((d) => [d.income, d.spend]);
+  const max = Math.max(...all, 0) || 1;
+  const min = Math.min(...all, 0);
+  const span = max - min || 1;
+  const step = (W - padL - padR) / data.length;
+  const x = (i: number) => padL + step * i + step / 2;
+  const y = (v: number) => padT + (H - padT - padB) * (1 - (v - min) / span);
+  const gap = 2, barW = Math.min(16, (step * 0.7 - gap) / 2);
+  const every = Math.ceil(data.length / 6);
+  const bar = (i: number, v: number, left: number, out: boolean) => v !== 0 && (
+    <path className={`bar${out ? " out" : ""}${hover !== null && hover !== i ? " dim" : ""}`}
+      d={roundedTop(left, Math.min(y(v), y(0)), barW, Math.max(1, Math.abs(y(v) - y(0))), v >= 0)} />
+  );
+  const said = (d: Pair) => `${PAIR_NAMES.income} ${fmt(d.income, format)}, ${PAIR_NAMES.spend} ${fmt(d.spend, format)}`;
+  return (
+    <div className="chart-wrap" onPointerLeave={() => setHover(null)}>
+      {hover !== null && (
+        // 양 끝 달에서도 말풍선이 카드 밖으로 나가지 않게 가운데 자리를 안쪽으로 묶는다.
+        <div className="tip rows" style={{ left: `clamp(64px, ${(x(hover) / W) * 100}%, calc(100% - 64px))`, top: `${(Math.min(y(data[hover].income), y(data[hover].spend), y(0)) / H) * 100}%` }}>
+          <span>{data[hover].label}</span>
+          <span>{PAIR_NAMES.income} {fmt(data[hover].income, format)}</span>
+          <span>{PAIR_NAMES.spend} {fmt(data[hover].spend, format)}</span>
+        </div>
+      )}
+      <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={data.map((d) => `${d.label} ${said(d)}`).join(", ")}>
+        <line className="grid" x1={padL} x2={W - padR} y1={y(0)} y2={y(0)} />
+        <text x={padL} y={11}>{fmt(max, format, true)}</text>
+        {data.map((d, i) => (
+          <g key={i}>
+            {bar(i, d.income, x(i) - gap / 2 - barW, false)}
+            {bar(i, d.spend, x(i) + gap / 2, true)}
+            {i % every === 0 && <text x={x(i)} y={H - 6} textAnchor="middle">{shortLabel(d.label)}</text>}
+            <rect x={padL + step * i} y={0} width={step} height={H} fill="transparent" onPointerEnter={() => setHover(i)} onPointerDown={() => setHover(i)} />
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+export const PairLegend = () => (
+  <span className="legend"><span><i />{PAIR_NAMES.income}</span><span><i className="out" />{PAIR_NAMES.spend}</span></span>
+);
+
 // 데이터 쪽 끝만 4px 둥글리고 기준선 쪽은 직각으로 둔다.
-function roundedTop(x: number, y: number, w: number, h: number, up: boolean) {
+export function roundedTop(x: number, y: number, w: number, h: number, up: boolean) {
   const r = Math.min(4, w / 2, h);
   return up
     ? `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`

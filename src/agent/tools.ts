@@ -13,16 +13,23 @@ import { LENDER_TIERS, LOAN_KINDS, planBorrowing, debtService, type Candidate, t
 import { collectOwnFunds, planHomeFinancing } from "../core/home-financing.ts";
 import { loanRulesUsed } from "../core/loan-rules.ts";
 import { ASK_LIMITS, parseAsk, SKIP_LABEL, type AskQuestion } from "../core/ask.ts";
+import { CARD_LIMITS, parseCards, type LinkCard } from "../core/cards.ts";
+import { APP_ICONS, APP_LIMITS, APP_TONES } from "../core/apps.ts";
+import { FINDING_LIMITS } from "../core/findings.ts";
+import { saveFindings } from "../server/insight-findings.ts";
+import { EXPR_FUNCTIONS } from "../core/expr.ts";
 import { webResearchEnabled } from "../server/settings.ts";
 import { createRealEstate, MOLIT_SOURCE, type RealEstateDeps } from "./realestate.ts";
 import { createWebResearch, launchChrome, wrapWebContent, type WebResearchDeps } from "./web.ts";
 
 export type UiEvent =
+  | ChartPart
   | { type: "approval"; approvalId: string }
   | { type: "dashboard"; dashboardId: string; title: string }
-  | ChartPart
   /** 질문 카드를 지금 만들고 있는 답에 끼운다. */
   | { type: "ask"; askId: string; questions: AskQuestion[]; note?: string }
+  /** 웹에서 찾은 것을 보여 주는 카드 묶음을 지금 만들고 있는 답에 끼운다. */
+  | { type: "cards"; cards: LinkCard[] }
   | { type: "data_changed" };
 
 /** emit: 화면으로 보내는 이벤트. 실제로 화면에 실렸으면 true를 돌려준다 (답하는 중이 아니거나 화면이 없는 쪽이면 아니다). */
@@ -34,9 +41,9 @@ export type ToolDef = {
   schema: z.ZodRawShape;
   /** 원장을 바꾸지 않는 도구. 읽기 전용 범위(외부 AI 기본값, 루틴)에는 이런 도구만 열린다. */
   readOnly: boolean;
-  /** 밖으로 요청을 보내는 도구(웹 조사, 실거래가 조회). 사용자가 보고 있는 채팅에서만, 웹 조사 설정이 켜져 있을 때만 보인다. 백그라운드 작업과 외부 AI에는 열지 않는다. */
+  /** 밖으로 요청을 보내는 도구(웹 조사, 실거래가 조회)와 그렇게 찾은 것을 보여 주는 도구(카드). 사용자가 보고 있는 채팅에서만, 웹 조사 설정이 켜져 있을 때만 보인다. 백그라운드 작업과 외부 AI에는 열지 않는다. */
   web?: boolean;
-  /** 화면이 있어야 쓸 수 있는 도구(질문 카드). 사용자가 보고 있는 채팅에만 열고, 백그라운드 작업과 외부 AI에는 어떤 설정으로도 열지 않는다. */
+  /** 화면이 있어야 쓸 수 있는 도구(질문 카드, 링크 카드). 사용자가 보고 있는 채팅에만 열고, 백그라운드 작업과 외부 AI에는 어떤 설정으로도 열지 않는다. */
   interactive?: boolean;
   /** 채팅 화면의 진행 표시에 쓰는 말. 입력에 따라 달라질 수 있다. */
   label?: string | ((args: any) => string);
@@ -55,6 +62,33 @@ const tool = <S extends z.ZodRawShape>(
 // ── 데이터 조회 ───────────────────────────────────────────────────────────
 tool("finance_overview", "현재 재무 요약: 순자산, 계좌 잔액, 보유종목, 대출, 최근 6개월 소비·소득, 이번 달 분류별 소비, 이번 달 카드별 사용액(cardUsage), 마지막 수집 시각. 재무 질문에는 먼저 이것을 본다.", {}, true,
   async () => ledger.overview());
+
+tool("find_insights", "거래 내역에서 사용자가 모르고 있을 만한 사실(발견)을 계산해 돌려준다: 요일별 소비 쏠림, 월급 직후의 소비, 매달 같은 금액이 나가는 결제, 늘고 있는 분류, 버는 돈에서 남기는 몫, 소득 없이 버틸 수 있는 기간, 3년 뒤 예상 순자산, 자주 쓰는 작은 돈. 앱의 '발견' 화면과 같은 계산이고 AI를 쓰지 않는다. '내가 모르는 사실 찾아 줘', '내 소비 습관 알려 줘', '재무 상태 평가해 줘'처럼 넓게 물으면 먼저 이것을 본다. 발견마다 계산 방법(how)과 근거 거래 몇 건이 있다. locked는 내역이 모자라 아직 볼 수 없는 것과 더 필요한 내역이다.", {}, true,
+  async () => {
+    const report = ledger.insightReport();
+    // 근거 거래는 발견마다 다섯 건만 싣는다. 더 보려면 query_data로 찾는다.
+    return { ...report, insights: report.insights.map(({ evidence, ask: _ask, ...rest }) => ({ ...rest, evidence: evidence.slice(0, 5) })) };
+  }, { label: "발견 찾는 중" });
+
+tool("save_findings", `사용자의 거래에서 찾은 "발견"을 홈 화면에 올린다. 발견은 사용자가 물어볼 생각을 못 했을 사실 한 문장이다. 문장(title·detail)에는 금액·횟수·비율 같은 숫자를 직접 적지 못한다: 값마다 숫자 하나를 돌려주는 SQL을 values에 두고 문장에는 {key} 자리만 쓴다(서버가 볼 때마다 다시 계산해 채운다). "최근 30일", "1년"처럼 기간을 가리키는 말만 그대로 쓸 수 있다. 저장 전에 서버가 모든 SQL을 돌려 보고, 틀리면 고칠 점을 알려 준다. 한 번에 1~${FINDING_LIMITS.findings}개, 의외인 것부터. 부르면 앞서 올린 발견을 대신한다.`,
+  { findings: z.array(z.object({
+      title: z.string().describe(`한 문장, 해요체, ${FINDING_LIMITS.title}자 이내. 숫자는 {key}로. 예: "편의점에 최근 30일 동안 {n}번 갔어요"`),
+      detail: z.string().optional().describe("보조 한 줄. 숫자는 {key}로. 예: 한 번에 평균 {avg} · 모두 {total}"),
+      how: z.string().describe("어떻게 계산했는지 한두 문장 (기간, 무엇을 뺐는지)"),
+      values: z.array(z.object({
+        key: z.string().describe("문장에서 {key}로 쓸 이름. 영어 소문자·숫자·밑줄"),
+        sql: z.string().describe("숫자 하나(첫 행 첫 열)를 돌려주는 읽기 전용 SELECT. 날짜는 date('now','+9 hours','-30 days') 같은 상대식으로 쓴다"),
+        format: z.enum(["won", "number", "percent", "times"]).describe("won=금액(원) / number=숫자 / percent=퍼센트(37.2는 37%) / times=배수(2.8은 2.8배)"),
+      })).optional(),
+      evidence: z.string().optional().describe("근거 거래를 고르는 SELECT: v_txn에서 occurred_at, description, amount, category를 고른다. 큰 것이나 최근 것부터"),
+      chart: z.object({ sql: z.string().describe("1열 이름, 2열 값. 2~12줄"), format: z.enum(["won", "number", "percent"]).optional() }).optional().describe("작은 막대 그림 (요일별, 분류별, 달별)"),
+      ask: z.string().optional().describe("사용자가 이어서 물을 만한 말 한 문장"),
+    })) }, false,
+  async (a, ctx) => {
+    const out = saveFindings(a, ctx.engine);
+    ctx.emit({ type: "data_changed" });
+    return { ...out, note: "홈의 발견에 올렸습니다. 문장 속 숫자는 원장에서 다시 계산한 값으로 채워집니다." };
+  }, { label: "발견 정리하는 중" });
 
 tool("describe_data", "저장된 데이터의 구조(테이블·뷰·관계)와 분류 트리를 돌려준다. query_data로 SQL을 쓰기 전에 본다.", {}, true,
   async () => ({ schema: SCHEMA_DOC, categories: ledger.categories().map((c) => ({ id: c.id, parent: c.parentId, name: c.name, kind: c.kind })) }));
@@ -163,6 +197,17 @@ tool("add_category", "새 분류를 만든다. parentId를 주면 그 하위 분
   { name: z.string(), parentId: z.string().optional(), kind: z.enum(["expense", "income", "transfer"]).optional(), description: z.string().optional() }, false,
   async (a) => ledger.addCategory(a));
 
+// 채팅의 답변에 숫자만 담는다. 실행할 코드나 그림 주소는 받지 않는다.
+tool("show_chart", "조회·계산한 숫자를 설명 전에 차트로 보여 준다. 항목 비교는 bar, 시간 순서의 추이는 line. 금액은 원, 비율은 % 단위다. 같은 단위의 값만 담는다.",
+  {
+    title: z.string().trim().min(1).max(48), kind: z.enum(["bar", "line"]), unit: z.enum(["원", "개월", "건", "%", "명", "회"]),
+    points: z.array(z.object({ label: z.string().trim().min(1).max(20), value: z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER) })).min(2).max(12),
+  }, true, async (a, ctx) => {
+    if (new Set(a.points.map(p => p.label)).size !== a.points.length) throw new Error("차트의 항목 이름을 서로 다르게 적어 주세요.");
+    if (!ctx.sessionId || ctx.emit({ type: "chart", ...a }) !== true) throw new Error("채팅에 차트를 표시하지 못했습니다. 글로 설명하세요.");
+    return { shown: true, message: "차트를 표시했습니다. 숫자를 반복하지 말고 결론과 가정만 짧게 설명하세요." };
+  }, { interactive: true, label: "차트 그리기" });
+
 // ── 시뮬레이션 ────────────────────────────────────────────────────────────
 tool("simulate_runway", "지금 소득이 끊기면(퇴사 등) 몇 년 버틸 수 있는지 계산한다. 입력을 생략하면 실제 데이터의 현금+투자자산과 평균 월소비를 쓴다. 채팅에서는 자산 소진 추이를 바로 보여 준다.",
   { monthlyCut: z.number().int().positive().optional().describe("비교할 월 절약액(원). 월 지출보다 작아야 한다."), liquidAssets: z.number().optional(), monthlyExpense: z.number().optional(), monthlyIncome: z.number().optional().describe("퇴사 후에도 들어오는 월소득"), annualReturn: z.number().optional().describe("실질 연수익률, 기본 0.02") }, true,
@@ -182,17 +227,6 @@ tool("simulate_runway", "지금 소득이 끊기면(퇴사 등) 몇 년 버틸 �
     if (!ctx.sessionId && !monthlyCut) return result;
     return { ...result, chartShown: shown, ...(monthlyCut ? { comparison: alt ?? "절약액이 월 지출 이상이라 비교하지 못했습니다." } : {}) };
   });
-
-// 채팅의 답변에 숫자만 담는다. 실행할 코드나 그림 주소는 받지 않는다.
-tool("show_chart", "조회·계산한 숫자를 설명 전에 차트로 보여 준다. 항목 비교는 bar, 시간 순서의 추이는 line. 금액은 원, 비율은 % 단위다. 같은 단위의 값만 담는다.",
-  {
-    title: z.string().trim().min(1).max(48), kind: z.enum(["bar", "line"]), unit: z.enum(["원", "개월", "건", "%", "명", "회"]),
-    points: z.array(z.object({ label: z.string().trim().min(1).max(20), value: z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER) })).min(2).max(12),
-  }, true, async (a, ctx) => {
-    if (new Set(a.points.map(p => p.label)).size !== a.points.length) throw new Error("차트의 항목 이름을 서로 다르게 적어 주세요.");
-    if (!ctx.sessionId || ctx.emit({ type: "chart", ...a }) !== true) throw new Error("채팅에 차트를 표시하지 못했습니다. 글로 설명하세요.");
-    return { shown: true, message: "차트를 표시했습니다. 숫자를 반복하지 말고 결론과 가정만 짧게 설명하세요." };
-  }, { interactive: true, label: "차트 그리기" });
 
 tool("simulate_retirement", "목표 은퇴 나이에 필요한 자산과 지금부터 필요한 월 저축액을 계산한다. 나이는 반드시 사용자에게 확인된 값을 쓴다.",
   { currentAge: z.number(), retireAge: z.number(), monthlyExpenseInRetirement: z.number().optional().describe("현재 가치 기준 은퇴 후 월 생활비. 생략 시 현재 평균 월소비"),
@@ -358,6 +392,27 @@ tool("web_read", "웹 페이지 하나를 열어 본문 글을 읽는다 (약 8,
     return { content: [{ type: "text", text: wrapWebContent("페이지", { 주소: page.url }, page) }] };
   }, { web: true, label: "페이지 읽는 중", detail: (a) => new URL(a.url).hostname });
 
+// ── 카드로 보여 주기 (채팅에서만) ─────────────────────────────────────────
+// 웹에서 찾은 매물·상품·페이지를 대화 안에 카드로 띄운다. 가리킬 수 있는 주소는 web_read와 같은 범위이고,
+// 사진은 서버가 읽은 페이지의 대표 그림만 붙인다(에이전트는 그림 주소를 넣을 수 없다). 웹 조사 도구와 같은 범위를 따른다.
+tool("show_cards", `웹에서 찾은 매물·상품·페이지를 사용자 화면에 카드로 보여 준다. 카드마다 제목, 한 줄 요약(가격·핵심 조건), 짧은 특징, 누르면 그 페이지가 열리는 버튼이 나오고, web_read로 읽은 페이지면 그 페이지의 대표 사진이 자동으로 붙는다. 여러 개를 견주어 권할 때 쓴다. url은 이번 대화의 web_read로 읽은 주소나 web_search 결과, 사용자가 메시지에 적은 주소만 되고, 고치거나 지어낸 주소는 거절된다. 한 번에 1~${CARD_LIMITS.cards}장. 카드에 담은 내용은 글로 되풀이하지 않는다.`,
+  { cards: z.array(z.object({
+      url: z.string().describe("누르면 열릴 페이지의 전체 주소. web_read·web_search에 나온 그대로"),
+      title: z.string().describe(`이름. ${CARD_LIMITS.title}자 이내. 예: 서초동 예시타워`),
+      subtitle: z.string().optional().describe(`가격이나 핵심 조건 한 줄. ${CARD_LIMITS.subtitle}자 이내. 예: 보증금 1,000만원 · 월세 70만원`),
+      points: z.array(z.string()).optional().describe(`짧은 특징 0~${CARD_LIMITS.points}줄. 페이지에서 확인한 것만, 확인하지 못한 것은 '미확인'으로`),
+    })).describe(`카드 1~${CARD_LIMITS.cards}장, 권하는 순서대로`) }, true,
+  async (a, ctx) => {
+    requireWeb();
+    if (!ctx.sessionId) throw new Error("카드는 사용자가 보고 있는 채팅에서만 보여 줄 수 있습니다. 글로 답하세요.");
+    const cards = parseCards(a).map((draft): LinkCard => {
+      const page = webResearch.card(ctx.sessionId, draft);
+      return { ...draft, url: page.url, site: page.site, ...(page.image ? { image: page.image } : {}) };
+    });
+    if (ctx.emit({ type: "cards", cards }) !== true) throw new Error("카드를 띄우지 못했습니다. 답하는 동안에만 보여 줄 수 있습니다.");
+    return `카드 ${cards.length}장을 사용자 화면에 보여 줬습니다 (사진이 붙은 카드 ${cards.filter((c) => c.image).length}장). 카드에 담은 이름·가격·특징을 글로 되풀이하지 말고, 이어지는 글에는 비교와 판단, 직접 확인할 점만 짧게 적으세요.`;
+  }, { web: true, interactive: true, label: "카드로 정리하는 중" });
+
 // ── 사용자에게 묻기 (채팅에서만) ──────────────────────────────────────────
 // 질문을 글로 늘어놓는 대신 화면에 카드를 띄운다. 기다리지 않고 바로 돌아오며, 답은 사용자의 다음 메시지로 온다.
 // 개수·길이는 여기서 스키마로 막지 않고 parseAsk가 검사한다 (무엇을 고칠지 한국어로 알려 주려는 것).
@@ -486,21 +541,38 @@ tool("save_goal", "재무 목표와 액션플랜을 저장하거나 고친다 (i
 
 tool("list_goals", "저장된 목표, 액션플랜, 달성률, 남은 개월, 월별 진행 기록을 돌려준다. 계획을 재조정할 때 본다.", {}, true, async () => boards.listGoals());
 
-// ── 대시보드와 알림 ───────────────────────────────────────────────────────
+// ── 미니앱(대시보드)과 알림 ───────────────────────────────────────────────
+// 미니앱은 보드에 두는 작은 앱이다: SQL 위젯에 사용자가 바꾸는 입력값(inputs)과 계산식 조각(result·meter)을 더한 것. 규칙은 core/apps.ts에 있다.
+// 개수·길이·식은 스키마로 막지 않고 parseApp이 검사한다 (무엇을 고칠지 한국어로 알려 주려는 것).
 const widget = z.object({
-  type: z.enum(["stat", "bar", "line", "table", "progress"]).describe("stat: 숫자 하나 / bar·line: 1열 라벨, 2열 값 / table: 표 / progress: 1열 현재값, 2열 목표값"),
-  title: z.string(), sql: z.string().describe("읽기 전용 SELECT. 볼 때마다 다시 실행되므로 날짜는 date('now','localtime') 등 상대식으로 쓴다"),
-  format: z.enum(["won", "number", "percent"]).optional(), note: z.string().optional(),
+  type: z.enum(["stat", "bar", "line", "table", "progress", "result", "meter"]).describe("SQL 조각 — stat: 숫자 하나 / bar·line: 1열 라벨, 2열 값 / table: 표 / progress: 1열 현재값, 2열 목표값. 계산 조각 — result: expr의 결과 숫자 하나 / meter: value와 goal 식으로 그리는 진행 막대(예산 대비 쓴 돈)"),
+  title: z.string(),
+  sql: z.string().optional().describe("SQL 조각에만. 읽기 전용 SELECT. 볼 때마다 다시 실행되므로 날짜는 date('now','+9 hours') 같은 상대식으로 쓴다. 입력값은 SQL에 넣을 수 없다"),
+  expr: z.string().optional().describe("result에만. inputs와 values의 key로 쓴 계산식. 예: max(0, budget - spent) / max(1, days_left)"),
+  value: z.string().optional().describe("meter에만. 지금 값의 계산식"), goal: z.string().optional().describe("meter에만. 목표 값의 계산식"),
+  format: z.enum(["won", "number", "percent", "months"]).optional().describe("months는 result·meter에서만: 개월 수를 '1년 3개월'처럼 보여 준다"), note: z.string().optional(),
 });
-tool("save_dashboard", "사용자 맞춤 대시보드를 만들거나 고친다 (id를 주면 교체). 위젯은 SQL로 정의되어 데이터가 바뀌면 자동으로 갱신된다. 저장 전에 query_data로 SQL 결과를 확인한다.",
-  { id: z.string().optional(), title: z.string(), widgets: z.array(widget).min(1).max(12) }, false,
+const appInput = z.object({
+  key: z.string().describe("식에서 쓸 이름. 영어 소문자·숫자·밑줄"), label: z.string().describe("화면에 보일 이름 (한국어, 20자 이내)"),
+  kind: z.enum(["amount", "number", "percent"]).describe("amount=금액(원으로 저장) / number=숫자 / percent=퍼센트(4.5는 4.5%, 식에서는 rate / 100)"),
+  value: z.union([z.number(), z.string()]).describe("기본값. 숫자이거나 values의 key로 쓴 식(예: round(avg_spend, 10000))"),
+  min: z.number().optional(), max: z.number().optional(), step: z.number().optional(),
+  unit: z.string().optional().describe("입력 칸 뒤의 단위. amount는 만원(기본) 또는 원. number는 개월·년 등"),
+  slider: z.boolean().optional().describe("true면 밀어서 고르는 막대. min과 max가 있어야 한다"), help: z.string().optional(),
+});
+tool("save_dashboard", `보드에 미니앱(대시보드)을 만들거나 고친다 (id를 주면 교체하고, 사용자가 정해 둔 입력값은 지킨다). SQL 조각은 데이터가 바뀌면 자동으로 갱신된다. 사용자가 값을 바꿔 가며 볼 것(예산, 계산기, 시뮬레이터)은 inputs에 입력을 두고 result·meter 조각의 식으로 계산한다: 식에는 inputs와 values의 key, 숫자, + - * / %, 비교, 조건(a ? b : c), 함수(${Object.values(EXPR_FUNCTIONS).map((f) => f.doc.split(" ")[0]).join(", ")})만 쓸 수 있다. 원장의 숫자가 필요하면 values에 숫자 하나를 돌려주는 SQL을 둔다. 저장 전에 query_data로 SQL 결과를 확인한다.`,
+  { id: z.string().optional(), title: z.string(), about: z.string().optional().describe("목록에 보일 한 줄 설명"),
+    icon: z.enum(APP_ICONS).optional(), tone: z.enum(APP_TONES).optional(),
+    inputs: z.array(appInput).optional().describe(`사용자가 화면에서 바꾸는 값, ${APP_LIMITS.inputs}개까지`),
+    values: z.array(z.object({ key: z.string(), sql: z.string().describe("숫자 하나(첫 행 첫 열)를 돌려주는 읽기 전용 SELECT") })).optional().describe(`원장에서 읽어 식에 쓰는 숫자, ${APP_LIMITS.values}개까지`),
+    widgets: z.array(widget).describe(`화면에 차례로 놓이는 조각 1~${APP_LIMITS.blocks}개`) }, false,
   async (a, ctx) => {
     const res = boards.saveDashboard(a);
     ctx.emit({ type: "dashboard", dashboardId: res.id, title: res.title });
     return res;
   });
 
-tool("list_dashboards", "만들어 둔 대시보드와 위젯 정의를 돌려준다.", {}, true, async () => boards.listDashboards());
+tool("list_dashboards", "보드에 있는 미니앱(대시보드)과 그 정의(입력, 원장 값, 조각)를 돌려준다.", {}, true, async () => boards.listDashboards());
 
 tool("delete_dashboard", "대시보드를 지운다. 사용자가 명시적으로 요청했을 때만.", { id: z.string() }, false,
   async ({ id }, ctx) => {

@@ -64,6 +64,7 @@ await import("../src/server/main.ts");
 const { all, get, readQuery } = await import("../src/core/db.ts");
 const ledger = await import("../src/core/ledger.ts");
 const boards = await import("../src/core/boards.ts");
+const { APP_CATALOG } = await import("../src/core/app-catalog.ts");
 const runs = await import("../src/agent/runs.ts");
 const { TOOLS, toolStep } = await import("../src/agent/tools.ts");
 const { settings } = await import("../src/server/settings.ts");
@@ -497,6 +498,14 @@ if (transactions.length !== final.txnCount) fail(`거래 ${final.txnCount}건 �
 const cards: Record<string, DemoCardUsage> = {};
 for (const m of txnMonths) cards[m] = await api<DemoCardUsage>(`/cards?month=${m}`);
 const dashboards = await api<DemoFixtures["dashboards"]>("/dashboards");
+// 기본 미니앱은 보드에 한 번씩 더해 그 화면을 받아 두고 다시 지운다. 데모의 "미니앱 추가"는 이것을 복사해 보여 준다.
+const apps: Record<string, DemoBoard> = {};
+for (const t of APP_CATALOG) {
+  const { id } = boards.addFromCatalog(t.template);
+  apps[t.template] = await api<DemoBoard>(`/dashboards/${id}`);
+  await api(`/dashboards/${id}`, "DELETE");
+  if (apps[t.template].widgets.some((w) => w.error)) fail(`기본 미니앱 "${t.title}"의 조회가 실패했습니다.`);
+}
 const fixtures: DemoFixtures = {
   today: ledger.today(),
   session: { role: "owner", device: null, mode: "demo" },
@@ -513,6 +522,7 @@ const fixtures: DemoFixtures = {
   goals: await api("/goals"),
   dashboards,
   boards: Object.fromEntries(await Promise.all(dashboards.map(async (d) => [d.id, await api<DemoBoard>(`/dashboards/${d.id}`)] as const))),
+  apps,
   alerts: await api("/alerts"),
   notifications: await api("/notifications"),
   routines: await api("/routines"),

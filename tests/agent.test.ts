@@ -215,8 +215,8 @@ const audienceOf = (mcpUrl: string): McpAudience => {
   const [kind, id] = mcpUrl.split("/").slice(-2);
   return kind === "s" ? { kind: "chat", sessionId: id } : { kind: "job", allow: jobs.runScope(id) ?? [] };
 };
-// 밖으로 요청을 보내는 도구: 웹 조사와 실거래가 조회.
-const WEB_TOOLS = ["web_search", "web_read", "real_estate_regions", "real_estate_trades"];
+// 웹 조사 설정을 따르는 도구: 밖으로 요청을 보내는 웹 조사와 실거래가 조회, 그리고 웹에서 찾은 것을 보여 주는 카드.
+const WEB_TOOLS = ["web_search", "web_read", "real_estate_regions", "real_estate_trades", "show_cards"];
 const hasWeb = (names: string[]) => WEB_TOOLS.some((t) => names.includes(t));
 
 test("도구 범위: 웹 조사와 실거래가 조회는 채팅에만 보이고, 설정이나 환경 변수로 끄면 채팅에서도 사라진다. 백그라운드 작업과 외부 AI에는 열리지 않는다", async () => {
@@ -242,7 +242,7 @@ test("도구 범위: 웹 조사와 실거래가 조회는 채팅에만 보이고
   await ask("off");
   assert.equal(hasWeb(seen.off), false);
   assert.ok(seen.off.includes("simulate_borrowing") && seen.off.includes("simulate_home_financing"));
-  assert.deepEqual(seen.on.filter((t) => !seen.off.includes(t)).sort(), [...WEB_TOOLS].sort()); // 꺼서 사라지는 것은 이 넷뿐
+  assert.deepEqual(seen.on.filter((t) => !seen.off.includes(t)).sort(), [...WEB_TOOLS].sort()); // 꺼서 사라지는 것은 이 다섯뿐
   // 환경 변수 OPEN_TOSS_WEB=off는 설정이 켜져 있어도 끈다.
   updateSettings({ webResearch: true });
   process.env.OPEN_TOSS_WEB = "off";
@@ -386,6 +386,271 @@ test("돈이 필요할 때: 대출 경로 계산은 채팅과 읽기 전용 외�
   // 기간이 없는 후보는 원하는 기간이 있어야 계산한다.
   const noTerm = await rpc({ kind: "external" }, null, "tools/call", { name: "simulate_borrowing", arguments: { ...args, termMonths: undefined } });
   assert.ok(noTerm.isError && noTerm.content[0].text.includes("기간을 알 수 없는 후보"));
+});
+
+// ── AI 발견 (save_findings) ───────────────────────────────────────────────
+test("AI 발견: 작업은 조회와 발견 올리기만 쓸 수 있고, 올린 문장의 숫자는 원장에서 다시 계산해 채운다", async () => {
+  const ledger = await import("../src/core/ledger.ts");
+  const store = await import("../src/server/insight-findings.ts");
+  const { rmSync } = await import("node:fs");
+  const [{ id: account }] = ledger.upsertAccounts([{ institution: "시험은행", kind: "bank", name: "AI 발견 통장", numberTail: "0002", balance: 0 }]);
+  const cafe = (day: number) => ({ occurredAt: `2026-11-${String(day).padStart(2, "0")} 08:10`, amount: -4_500, description: "시험카페" });
+  try {
+    ledger.upsertTransactions(account, Array.from({ length: 10 }, (_, i) => cafe(i + 1)));
+    run("UPDATE txn SET category_id = 'food.cafe', category_source = 'user' WHERE description = '시험카페'");
+    const good = { title: "시험카페에 {n}번 갔어요", detail: "모두 {total}", how: "원장의 시험카페 결제를 모두 셌어요.",
+      values: [{ key: "n", sql: "SELECT COUNT(*) FROM v_spending WHERE description = '시험카페'", format: "number" }, { key: "total", sql: "SELECT SUM(spend) FROM v_spending WHERE description = '시험카페'", format: "won" }],
+      evidence: "SELECT occurred_at, description, amount, category FROM v_txn WHERE description = '시험카페' ORDER BY occurred_at DESC" };
+    const out: Record<string, { isError?: boolean; content: { text: string }[] }> = {};
+    let seen: string[] = [], saves = true;
+    const play = async function* (input: RunInput): AsyncGenerator<EngineEvent> {
+      const audience = audienceOf(input.mcpUrl);
+      seen = await listed(audience);
+      const save = (findings: unknown[]) => rpc(audience, null, "tools/call", { name: "save_findings", arguments: { findings } });
+      if (saves) {
+        // 숫자를 문장에 직접 적었거나 SQL이 돌지 않으면 고칠 점을 알려 주고 올리지 않는다.
+        out.typed = await save([{ title: "시험카페에 10번 갔어요", how: "셌어요" }]);
+        out.broken = await save([{ ...good, values: [{ key: "n", sql: "SELECT COUNT(*) FROM nope", format: "number" }, good.values[1]] }]);
+        out.write = await save([{ ...good, values: [{ key: "n", sql: "DELETE FROM txn", format: "number" }, good.values[1]] }]);
+        out.ok = await save([good]);
+      }
+      yield { type: "text", delta: saves ? "발견 1개를 올렸습니다" : "찾지 못했습니다" };
+    };
+    script("claude", play);
+    script("codex", play);
+    const done: string[] = [];
+    jobs.onFindingsDone((r) => done.push(r.status));
+    const wait = async (n: number) => { for (let i = 0; i < 400 && done.length < n; i++) await new Promise((r) => setTimeout(r, 5)); };
+
+    // 아직 찾은 적이 없고 거래가 있으면 찾을 때다. 찾기 전에는 규칙으로 계산한 것을 보여 준다.
+    assert.equal(store.findingsDue(), true);
+    assert.deepEqual([store.insightReportFor(false).source, store.insightReportFor(false).ai.state], ["rules", "idle"]);
+    const first = jobs.findFindings("manual");
+    assert.deepEqual([jobs.findingsRunning(), store.insightReportFor(jobs.findingsRunning()).ai.state, jobs.findFindings("manual").runId], [true, "running", first.runId]); // 찾는 중에 또 누르면 같은 실행
+    await wait(1);
+
+    // 이 작업에 보이는 도구는 조회 넷과 발견 올리기뿐이다.
+    assert.deepEqual([...seen].sort(), ["describe_data", "finance_overview", "find_insights", "query_data", "save_findings"]);
+    assert.ok(out.typed.isError && out.typed.content[0].text.includes('숫자 "10"를 직접 적었습니다'));
+    assert.ok(out.broken.isError && out.broken.content[0].text.includes('"n" SQL이 실패했습니다'));
+    assert.ok(out.write.isError && out.write.content[0].text.includes("SELECT 또는 WITH"));
+    assert.ok(!out.ok.isError && out.ok.content[0].text.includes("시험카페에 10번 갔어요"));
+
+    // 화면은 AI가 쓴 문장에 원장에서 계산한 숫자를 채워 받는다.
+    const report = store.insightReportFor(jobs.findingsRunning());
+    assert.deepEqual([report.source, report.ai.state, report.ai.error, report.insights.length], ["ai", "ready", null, 1]);
+    assert.deepEqual([report.insights[0].title, report.insights[0].detail, report.insights[0].evidenceCount, report.insights[0].evidence[0].description], ["시험카페에 10번 갔어요", "모두 45,000원", 10, "시험카페"]);
+    assert.ok(Array.isArray(report.locked));
+    // 내역이 바뀌면 다시 묻지 않아도 숫자가 따라 바뀐다.
+    ledger.upsertTransactions(account, [cafe(11)]);
+    run("UPDATE txn SET category_id = 'food.cafe', category_source = 'user' WHERE description = '시험카페'");
+    assert.equal(store.insightReportFor(false).insights[0].title, "시험카페에 11번 갔어요");
+
+    // 알아서 다시 찾는 때: 일주일이 지났고 그동안 내역이 늘었을 때만.
+    const week = 8 * 86_400_000;
+    assert.deepEqual([store.findingsDue(), store.findingsDue(Date.now() + week)], [false, true]);
+    run("DELETE FROM txn WHERE account_id = ? AND occurred_at LIKE '2026-11-11%'", account);
+    assert.equal(store.findingsDue(Date.now() + week), false);
+
+    // AI가 발견을 올리지 않고 끝나면 이유를 적어 두고, 앞서 올린 발견은 그대로 둔다.
+    saves = false;
+    jobs.findFindings("manual");
+    await wait(2);
+    assert.deepEqual(done, ["completed", "completed"]);
+    assert.equal(store.storedFindings().error, "AI가 발견을 올리지 않고 끝냈어요.");
+    assert.equal(store.insightReportFor(false).insights[0].title, "시험카페에 10번 갔어요");
+
+    // 발견 올리기는 원장을 읽기만 하는 도구가 아니므로 루틴과 읽기 전용 외부 AI에는 열리지 않는다.
+    assert.ok(!jobs.READ_TOOLS.includes("save_findings") && !(await listed({ kind: "external" })).includes("save_findings"));
+  } finally {
+    run("DELETE FROM txn WHERE account_id = ?", account);
+    run("DELETE FROM account WHERE id = ?", account);
+    rmSync(join(process.env.OPEN_TOSS_DATA!, "insights-ai.json"), { force: true });
+  }
+});
+
+// ── 미니앱 (보드) ─────────────────────────────────────────────────────────
+test("미니앱: 기본 미니앱은 실제 원장에서 계산되고, 바꾼 입력값은 적어 두며, 정의를 고쳐도 남아 있는 입력의 값은 지킨다", async () => {
+  const boards = await import("../src/core/boards.ts");
+  const { APP_CATALOG } = await import("../src/core/app-catalog.ts");
+  const save = tools.TOOLS.find((t) => t.name === "save_dashboard")!;
+  const ctx = { sessionId: null, engine: "claude", emit: () => {} };
+  const made: string[] = [];
+  try {
+    // 기본 미니앱의 SQL은 모두 실제 원장에서 돈다. 원장에서 읽는 값은 숫자이거나 '모름'(null)이다.
+    for (const t of APP_CATALOG) {
+      const { id } = boards.addFromCatalog(t.template);
+      made.push(id);
+      const data = boards.dashboardData(id);
+      assert.ok(data.widgets.every((w) => !("error" in w)), t.template);
+      assert.deepEqual(Object.keys(data.values), t.values.map((v) => v.key));
+      assert.ok(Object.values(data.values).every((v) => v === null || Number.isFinite(v)), t.template);
+      assert.deepEqual(data.inputs.map((i) => [i.key, i.set]), t.inputs.map((i) => [i.key, false]));
+    }
+    const mine = boards.dashboardCards().filter((c) => made.includes(c.id));
+    assert.deepEqual(mine.map((c) => [c.template, c.interactive, !!c.about, !!c.icon]), APP_CATALOG.map((t) => [t.template, true, true, true]));
+
+    // 화면에서 바꾼 값은 범위 안으로 다듬어 적어 두고, null을 보내면 기본값으로 돌아간다.
+    const loan = made[APP_CATALOG.findIndex((t) => t.template === "loan")];
+    const pickInput = (data: ReturnType<typeof boards.dashboardData>, key: string) => { const i = data.inputs.find((x) => x.key === key)!; return [i.value, i.default, i.set]; };
+    let data = boards.setDashboardInputs(loan, { rate: 6, years: 99 });
+    assert.deepEqual([pickInput(data, "rate"), pickInput(data, "years"), pickInput(data, "principal")], [[6, 4.5, true], [40, 30, true], [300_000_000, 300_000_000, false]]);
+    assert.deepEqual(pickInput(boards.dashboardData(loan), "rate"), [6, 4.5, true]);
+    assert.throws(() => boards.setDashboardInputs(loan, { nope: 1 }), /"nope"라는 입력은 이 미니앱에 없습니다/);
+    assert.throws(() => boards.setDashboardInputs(loan, { rate: "높게" }), /"금리"에는 숫자를/);
+    data = boards.setDashboardInputs(loan, { rate: null });
+    assert.deepEqual(pickInput(data, "rate"), [4.5, 4.5, false]);
+
+    // 에이전트가 같은 id로 고치면 제목과 조각은 바뀌고, 남아 있는 입력(years)의 값은 그대로다. 없어진 입력의 값은 버린다.
+    const years = { key: "years", label: "기간", kind: "number", unit: "년", value: 20, min: 1, max: 40, slider: true };
+    const amount = { key: "amount", label: "빌릴 돈", kind: "amount", value: 100_000_000 };
+    const result = { type: "result", title: "매달 갚는 돈", expr: "pmt(amount, 0.04, years)", format: "won" };
+    const saved = await save.handler({ id: loan, title: "내 대출 계산기", inputs: [years, amount], widgets: [result] }, ctx) as { id: string; title: string };
+    assert.deepEqual([saved.id, saved.title], [loan, "내 대출 계산기"]);
+    data = boards.dashboardData(loan);
+    assert.deepEqual([data.title, data.inputs.map((i) => [i.key, i.value, i.set]), data.widgets], ["내 대출 계산기", [["years", 40, true], ["amount", 100_000_000, false]], [result]]);
+    assert.equal(boards.dashboardCards().find((c) => c.id === loan)?.template, "loan");
+
+    // 받을 수 없는 정의는 고칠 점을 알려 주고 저장하지 않는다: 모르는 이름, 읽기 전용이 아닌 SQL, 함수가 아닌 것.
+    const count = boards.dashboardCards().length;
+    await assert.rejects(save.handler({ title: "계산기", inputs: [amount], widgets: [{ ...result, expr: "amount * rate" }] }, ctx), /모르는 이름이 있습니다: rate/);
+    await assert.rejects(save.handler({ title: "계산기", values: [{ key: "n", sql: "DELETE FROM txn" }], widgets: [{ ...result, expr: "n" }] }, ctx), /SELECT 또는 WITH/);
+    await assert.rejects(save.handler({ title: "계산기", inputs: [amount], widgets: [{ ...result, expr: "fetch(amount)" }] }, ctx), /"fetch"라는 함수는 없습니다/);
+    assert.equal(boards.dashboardCards().length, count);
+
+    // 대시보드 때의 모양(SQL 위젯만)도 그대로 저장되고 보인다.
+    const old = await save.handler({ title: "거래 수", widgets: [{ type: "stat", title: "거래", sql: "SELECT COUNT(*) AS n FROM txn" }] }, ctx) as { id: string };
+    made.push(old.id);
+    const plain = boards.dashboardData(old.id);
+    assert.deepEqual([plain.inputs, plain.values, plain.widgets.length, "rows" in plain.widgets[0]], [[], {}, 1, true]);
+    assert.equal(boards.dashboardCards().find((c) => c.id === old.id)?.interactive, false);
+    // 고치려는 에이전트는 list_dashboards로 정의를 본다.
+    const listedDefs = await tools.TOOLS.find((t) => t.name === "list_dashboards")!.handler({}, ctx) as { id: string; inputs: { key: string }[] }[];
+    assert.deepEqual(listedDefs.find((d) => d.id === loan)?.inputs.map((i) => i.key), ["years", "amount"]);
+    const { systemPrompt } = await import("../src/agent/prompt.ts");
+    for (const phrase of ["미니앱", "inputs", "result·meter", "지어내지 않습니다"]) assert.ok(systemPrompt().includes(phrase), phrase);
+  } finally {
+    for (const id of made) run("DELETE FROM dashboard WHERE id = ?", id);
+  }
+});
+
+// ── 발견 (find_insights) ──────────────────────────────────────────────────
+test("발견 도구: 원장의 거래로 계산한 발견을 돌려주고, 읽기만 하므로 루틴과 외부 AI에도 열린다", async () => {
+  const ledger = await import("../src/core/ledger.ts");
+  // 다른 테스트의 원장 계산이 달라지지 않게 잔액 없는 계좌를 쓰고, 끝나면 지운다.
+  const [{ id: account }] = ledger.upsertAccounts([{ institution: "시험은행", kind: "bank", name: "발견 통장", numberTail: "0001", balance: 0 }]);
+  try {
+  const at = (n: number) => new Date(Date.UTC(2026, 5, 1) + n * 86_400_000).toISOString().slice(0, 10);
+  ledger.upsertTransactions(account, Array.from({ length: 90 }, (_, n) => [
+    ...(n % 30 === 0 ? [{ occurredAt: `${at(n)} 09:00`, amount: 3_000_000, description: "급여 (주)시험" }] : []),
+    { occurredAt: `${at(n)} 12:30`, amount: n % 30 <= 2 ? -100_000 : -10_000, description: "시험식당" },
+  ]).flat());
+  run("UPDATE txn SET category_id = 'income.salary', category_source = 'user' WHERE description LIKE '급여%'");
+  run("UPDATE txn SET category_id = 'food.dining', category_source = 'user' WHERE description = '시험식당'");
+
+  const report = ledger.insightReport();
+  assert.equal(report.insights.find((i) => i.id === "payday")?.title, "월급 받고 3일 동안 한 달 소비의 53%를 써요");
+  assert.equal(report.insights.find((i) => i.id === "habit")?.title, "외식에 한 달 평균 30번 써요");
+
+  // 도구는 같은 발견을 돌려주되, 근거 거래는 다섯 건까지만 싣는다.
+  const out = await rpc({ kind: "external" }, null, "tools/call", { name: "find_insights", arguments: {} });
+  const told = JSON.parse(out.content[0].text) as { txnCount: number; insights: { id: string; title: string; how: string; evidence: unknown[]; evidenceCount: number; ask?: string }[] };
+  assert.deepEqual(told.insights.map((i) => [i.id, i.title]), report.insights.map((i) => [i.id, i.title]));
+  assert.ok(told.insights.every((i) => i.how && i.evidence.length <= 5 && i.ask === undefined));
+  assert.equal(told.insights.find((i) => i.id === "payday")!.evidenceCount, 9);
+  // 새 발견 알림: 처음에는 몇 가지를 찾았는지 알리고, 일주일 안에는 다시 알리지 않는다.
+  const { announceInsights } = await import("../src/server/insight-news.ts");
+  const notes = () => all<{ title: string; body: string }>("SELECT title, body FROM notification WHERE title LIKE '%발견%' ORDER BY rowid");
+  const t0 = new Date("2026-09-01T00:00:00Z"), later = (days: number) => new Date(t0.getTime() + days * 86_400_000);
+  assert.equal(announceInsights(t0), `내 돈에 대해 ${report.insights.length}가지를 발견했어요`);
+  assert.deepEqual(notes().map((n) => n.body), [`${report.insights[0].title} 외 ${report.insights.length - 1}가지. 홈의 발견에서 볼 수 있어요.`]);
+  assert.equal(announceInsights(later(1)), null);
+  // 일주일이 지나도 숫자만 달라진 같은 발견으로는 알리지 않는다.
+  run("UPDATE txn SET amount = -110000 WHERE account_id = ? AND amount = -100000", account);
+  assert.notEqual(ledger.insightReport().insights.find((i) => i.id === "payday")?.title, report.insights.find((i) => i.id === "payday")?.title);
+  assert.equal(announceInsights(later(8)), null);
+  // 전에 없던 발견(매달 나가는 결제)이 생기면 알린다.
+  ledger.upsertTransactions(account, ["넷플릭스", "유튜브프리미엄"].flatMap((description, k) => [10, 40, 70].map((n) => ({ occurredAt: `${at(n + k)} 08:00`, amount: -15_000 - k, description }))));
+  run("UPDATE txn SET category_id = 'subscription', category_source = 'user' WHERE description IN ('넷플릭스', '유튜브프리미엄')");
+  assert.equal(announceInsights(later(8)), "새로 발견한 것이 있어요");
+  assert.deepEqual({ ...notes().at(-1) }, { title: "새로 발견한 것이 있어요", body: "매달 같은 금액이 나가는 결제가 2건 있어요. 홈의 발견에서 볼 수 있어요." });
+  assert.equal(notes().length, 2);
+  run("DELETE FROM notification WHERE title LIKE '%발견%'");
+
+  // 원장을 읽기만 하고 밖으로 나가지 않는 계산이라 루틴과 읽기 전용 외부 AI에도 열려 있다.
+  assert.ok(jobs.READ_TOOLS.includes("find_insights") && (await listed({ kind: "external" })).includes("find_insights"));
+  const { systemPrompt } = await import("../src/agent/prompt.ts");
+  for (const phrase of ["find_insights", "내가 모르고 있는 사실", "지어내지 않고"]) assert.ok(systemPrompt().includes(phrase), phrase);
+  } finally {
+    run("DELETE FROM txn WHERE account_id = ?", account);
+    run("DELETE FROM account WHERE id = ?", account);
+  }
+});
+
+// ── 링크 카드 (show_cards) ────────────────────────────────────────────────
+test("링크 카드: show_cards는 이번 대화에서 읽거나 찾은 주소만 카드로 만들고, 사진은 서버가 읽은 페이지의 대표 그림만 붙인다", async () => {
+  const listing = "https://home.example.co.kr/listing/101", second = "https://home.example.co.kr/listing/202";
+  const searchPage = `<html><body><div id="main_pack">
+    <a href="${listing}">역삼동 원룸 월세</a><a href="${listing}">2020년 준공 원룸, 주차가 가능한 매물입니다.</a>
+    <a href="${second}">서초동 원룸 월세</a><a href="${second}">신축 첫 입주, 예시역에서 걸어서 5분 거리의 매물입니다.</a></div></body></html>`;
+  const listingPage = `<html><head><meta property="og:image" content="https://img.example.co.kr/101.jpg"></head><body><main><p>${"보증금 1,000만원에 월세 70만원입니다. ".repeat(12)}</p></main></body></html>`;
+  tools.configureWeb({
+    resolve: async () => ["93.184.216.34"],
+    launch: async () => ({
+      load: async (url) => ({ url, hops: [url], status: 200, title: "역삼동 원룸", html: url.includes("search.naver.com") ? searchPage : listingPage }),
+      close: async () => {},
+    }),
+  });
+  const out: Record<string, { isError?: boolean; content: { text: string }[] }> = {};
+  let audience: McpAudience = { kind: "external" }, sid = "";
+  const good = { url: listing, title: "역삼동 데모빌", subtitle: "보증금 1,000만원 · 월세 70만원", points: ["2020년 준공", " 주차  가능 "] };
+  const play = async function* (input: RunInput): AsyncGenerator<EngineEvent> {
+    audience = audienceOf(input.mcpUrl);
+    const call = (name: string, args: unknown) => rpc(audience, sid, "tools/call", { name, arguments: args });
+    await call("web_search", { query: "역삼동 원룸 월세 주차", engine: "naver" });
+    await call("web_read", { url: listing });
+    // 대화에 없던 주소, 너무 많은 카드, 제목 없는 카드는 고칠 점을 적어 거절하고 화면에는 아무것도 띄우지 않는다.
+    out.other = await call("show_cards", { cards: [{ ...good, url: "https://evil.example.net/collect?balance=12345678" }] });
+    out.many = await call("show_cards", { cards: Array.from({ length: 7 }, (_, i) => ({ ...good, url: `${listing}?n=${i}` })) });
+    out.untitled = await call("show_cards", { cards: [{ url: listing, title: " " }] });
+    yield { type: "tool", id: "c1", name: "show_cards", status: "start", input: { cards: [good] } };
+    // 에이전트가 그림 주소를 적어 넣어도 쓰지 않는다. 읽지 않고 검색 결과에만 있던 주소는 사진 없이 카드가 된다.
+    out.ok = await call("show_cards", { cards: [{ ...good, image: "https://evil.example.net/pixel.gif?balance=12345678" }, { url: second, title: "서초동 예시타워" }] });
+    yield { type: "tool", id: "c1", name: "", status: "done" };
+    yield { type: "text", delta: "데모빌부터 보시면 좋겠어요." };
+  };
+  script("claude", play);
+  script("codex", play);
+  sid = chat.createSession("claude");
+  chat.send({ sessionId: sid, display: "역삼 쪽 월세 알아봐 줘", prompt: "역삼 쪽 월세 알아봐 줘" });
+  await settle(sid);
+
+  assert.ok(out.other.isError && out.other.content[0].text.includes("카드로 만들지 않습니다"));
+  assert.ok(out.many.isError && out.many.content[0].text.includes("카드는 한 번에 6장까지입니다"));
+  assert.ok(out.untitled.isError && out.untitled.content[0].text.includes("title이 없습니다"));
+  assert.ok(!out.ok.isError && out.ok.content[0].text.includes("카드 2장") && out.ok.content[0].text.includes("글로 되풀이하지 말고"));
+
+  // 카드는 답의 한 조각으로 저장된다. 거절된 카드는 남지 않는다.
+  const saved = chat.sessionMessages(sid).at(-1)!.parts;
+  assert.deepEqual(saved.map((p) => p.type), ["tool", "cards", "text"]);
+  assert.deepEqual(saved[0].type === "tool" && [saved[0].name, saved[0].label, saved[0].status], ["show_cards", "카드로 정리하는 중", "done"]);
+  assert.deepEqual(saved[1].type === "cards" && saved[1].cards, [
+    { url: listing, title: "역삼동 데모빌", subtitle: "보증금 1,000만원 · 월세 70만원", points: ["2020년 준공", "주차 가능"], site: "home.example.co.kr", image: "https://img.example.co.kr/101.jpg" },
+    { url: second, title: "서초동 예시타워", site: "home.example.co.kr" },
+  ]);
+  assert.ok(!JSON.stringify(saved).includes("evil.example.net"));
+
+  // 사용자가 보고 있는 채팅에만 열린다: 백그라운드 작업과 외부 AI의 목록에 없고, 답이 끝난 대화에는 끼울 곳이 없다.
+  assert.ok((await listed({ kind: "chat", sessionId: sid })).includes("show_cards"));
+  assert.ok(!(await listed({ kind: "job", allow: [...jobs.READ_TOOLS, "show_cards"] })).includes("show_cards"));
+  assert.ok(!(await listed({ kind: "external" })).includes("show_cards"));
+  const late = await rpc(audience, sid, "tools/call", { name: "show_cards", arguments: { cards: [good] } });
+  assert.ok(late.isError && late.content[0].text.includes("답하는 동안에만"));
+  const tool = tools.TOOLS.find((t) => t.name === "show_cards")!;
+  await assert.rejects(tool.handler({ cards: [good] }, { sessionId: null, engine: "job", emit: () => {} }), /사용자가 보고 있는 채팅에서만/);
+  // 지침은 카드를 쓰는 때와 주소를 고치지 않는다는 것을 일러 둔다.
+  const { systemPrompt } = await import("../src/agent/prompt.ts");
+  for (const phrase of ["show_cards", "고치거나 줄이지 않습니다", "글로 되풀이하지 않고", "[보이는 글](주소)"]) assert.ok(systemPrompt().includes(phrase), phrase);
 });
 
 // ── 질문 카드 (ask_user) ──────────────────────────────────────────────────

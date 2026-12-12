@@ -8,6 +8,7 @@ import { installOffered, installOrGuide, watchInstall } from "./install.ts";
 import { DEMO_NOTICE } from "./static-demo/labels.ts";
 import { SUGGESTIONS } from "./suggestions.ts";
 import { Icon, Mark, Markdown, Sheet } from "./ui.tsx";
+import { LinkCards } from "./LinkCards.tsx";
 import type { Outbox } from "./App.tsx";
 
 const TOOL_LABEL: Record<string, string> = {
@@ -20,7 +21,7 @@ const TOOL_LABEL: Record<string, string> = {
   save_routine: "루틴 만들기", list_routines: "루틴 확인", delete_routine: "루틴 삭제",
   borrowing_snapshot: "대출 여건 확인", simulate_borrowing: "빌리는 경로 계산", web_search: "웹에서 찾아보는 중", web_read: "페이지 읽는 중",
   real_estate_regions: "지역 이름 확인하는 중", real_estate_trades: "실거래가 찾아보는 중", simulate_home_financing: "집 살 자금 계획 계산",
-  ask_user: "물어볼 내용 정리",
+  ask_user: "물어볼 내용 정리", show_cards: "카드로 정리하는 중", find_insights: "발견 찾는 중",
 };
 // http 주소에서는 crypto.randomUUID를 쓸 수 없어 직접 만든다. 같은 메시지를 두 번 받지 않게 하는 번호다.
 const newClientId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -261,14 +262,15 @@ function MessageView({ m, openBoard, live, onResume, onAnswer }: { m: Message; o
       {groups.map((g, i) => {
         if (g.type === "chart") return <ChatChart key={i} data={g} />;
         if (g.type === "text" && g.summary) return live ? <Markdown key={i} text={g.summary} /> : <AnswerDetails key={i} summary={g.summary} text={g.text} />;
-        if (g.type === "tools") return <Activity key={i} items={g.items} active={live && i === groups.length - 1} />;
         if (g.type === "text") return <Markdown key={i} text={g.text} />;
+        if (g.type === "tools") return <Activity key={i} items={g.items} active={live && i === groups.length - 1} />;
         if (g.type === "approval") return <p key={i} className="small muted">이전 대화의 실행 요청입니다. 송금과 주문은 이 앱에서 실행하지 않습니다.</p>;
         if (g.type === "dashboard") {
           return <button key={i} className="link-card" style={{ margin: "10px 0" }} onClick={() => openBoard(g.dashboardId)}><span className="avatar" style={{ width: 32, height: 32, borderRadius: 10 }}><Icon.chart /></span><span>{g.title}</span><span>열기</span></button>;
         }
         // 카드는 번호로 알아본다. 답이 끝나 대화 목록으로 옮겨져도 고르던 내용이 그대로 남는다.
         if (g.type === "ask") return <AskCard key={g.askId} part={g} onAnswer={onAnswer} />;
+        if (g.type === "cards") return <LinkCards key={i} cards={g.cards} />;
         if (g.type === "error") return <div key={i} className="err" style={{ margin: "10px 0" }}>{g.text}</div>;
         if (g.type === "note") return <p key={i} className="note-line">{g.text}</p>;
         if (g.type === "cut") {

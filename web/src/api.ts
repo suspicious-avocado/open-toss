@@ -2,6 +2,8 @@ import type { ChartPart } from "../../src/core/chat-chart.ts";
 import type { AskAnswer, AskPart, AskStatus } from "../../src/core/ask.ts";
 // 질문 카드의 모양과 규칙은 서버와 같은 파일을 쓴다 (src/core/ask.ts, 순수한 규칙만 있다).
 export type { AskAnswer, AskPart, AskQuestion, AskStatus } from "../../src/core/ask.ts";
+import type { CardsPart } from "../../src/core/cards.ts";
+export type { LinkCard } from "../../src/core/cards.ts";
 
 /** 서버가 거절했거나(status) 서버에 닿지 못했을 때(status 0). */
 export class ApiError extends Error {
@@ -99,6 +101,8 @@ export type Part =
   | { type: "dashboard"; dashboardId: string; title: string }
   // 에이전트가 띄운 질문 카드. 상태(열림·답함·직접 답함·바뀜)와 답이 함께 온다.
   | AskPart
+  // 에이전트가 웹에서 찾은 것을 보여 주는 카드 묶음.
+  | CardsPart
   | { type: "note"; text: string }
   | { type: "cut" }
   | { type: "error"; text: string };

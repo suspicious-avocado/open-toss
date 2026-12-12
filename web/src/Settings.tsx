@@ -124,10 +124,10 @@ export function Settings({ state, session, refreshState, onThemeChanged, onLeft 
           <div className="card-title" style={{ paddingTop: 0 }}>에이전트가 알아서 하는 일</div>
           <div className="row" style={{ paddingTop: 2 }}>
             <div className="main">
-              <div className="title" style={{ whiteSpace: "normal" }}>수집한 거래 자동 분류</div>
-              <div className="sub" style={{ whiteSpace: "normal", lineHeight: 1.45 }}>새 거래가 들어오면 묻지 않고 분류해 둡니다. 이 작업은 분류 도구만 쓸 수 있어요.</div>
+              <div className="title" style={{ whiteSpace: "normal" }}>수집한 거래 자동 분류와 발견</div>
+              <div className="sub" style={{ whiteSpace: "normal", lineHeight: 1.45 }}>새 거래가 들어오면 묻지 않고 분류하고, 일주일에 한 번까지 홈의 발견을 새로 찾습니다. 거래 내용이 AI로 전송돼요. 분류 작업은 분류 도구만, 발견 작업은 조회와 발견 올리기만 쓸 수 있어요.</div>
             </div>
-            <Switch on={s.autoClassify} label="수집한 거래 자동 분류" onChange={(v) => void patch({ autoClassify: v })} />
+            <Switch on={s.autoClassify} label="수집한 거래 자동 분류와 발견" onChange={(v) => void patch({ autoClassify: v })} />
           </div>
           <div className="row">
             <div className="main">

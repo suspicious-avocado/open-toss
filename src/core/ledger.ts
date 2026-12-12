@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { all, get, run, tx, now } from "./db.ts";
 import { listAssets } from "./assets.ts";
 import type { Category } from "./categories.ts";
+import { findInsights, type InsightReport, type InsightTxn } from "./insights.ts";
 import {
   buildCandidates, decide, inputHash, normalizeDescription, sanitizeText,
   type Choice, type PendingTxn,
@@ -281,6 +282,13 @@ export function overview() {
 }
 
 /** 시뮬레이션 기본값으로 쓰는 실제 수치: 최근 완결된 달들의 평균 소비·소득. */
+/** 발견: 모든 거래와 지금의 잔액으로 계산한다. 계산 규칙은 core/insights.ts에 있다. */
+export function insightReport(): InsightReport {
+  const n = get<{ cash: number; investments: number; liabilities: number; property: number }>("SELECT * FROM v_networth")!;
+  const txns = all<InsightTxn>("SELECT id, occurred_at, amount, description, category_id, category, category_group, category_kind, account_kind FROM v_txn");
+  return findInsights({ txns, ...n });
+}
+
 export function financialBaseline() {
   const n = get<{ cash: number; investments: number; liabilities: number; property: number }>("SELECT * FROM v_networth")!;
   const current = today().slice(0, 7);

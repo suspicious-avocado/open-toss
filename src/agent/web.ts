@@ -17,6 +17,8 @@ import { openInstalledChrome } from "./browser.ts";
 export type SearchEngine = "naver" | "google";
 export type SearchResult = { title: string; url: string; snippet: string };
 export type PageText = { title: string; url: string; text: string; truncated: boolean };
+/** 화면에 카드로 보여 줄 페이지. image는 그 페이지가 대표 그림으로 내건 주소이고, 이 대화에서 읽은 페이지에만 붙는다. */
+export type PageCard = { url: string; title: string; site: string; image?: string };
 /** 브라우저가 주소 하나를 열고 돌려주는 것. hops는 처음 주소부터 마지막 주소까지 거쳐 온 길이다. */
 export type PageSnapshot = { url: string; hops: string[]; status: number | null; title: string; html: string };
 /** 브라우저 쪽. 테스트는 이 자리에 가짜를 끼운다. */
@@ -286,6 +288,39 @@ export function extractText(html: string, maxChars = WEB_LIMITS.textChars): { te
   return text.length > maxChars ? { text: text.slice(0, maxChars), truncated: true } : { text, truncated: false };
 }
 
+// ── 대표 그림 ─────────────────────────────────────────────────────────────
+const IMAGE_KEYS = ["og:image:secure_url", "og:image", "twitter:image", "twitter:image:src"];
+const MAX_IMAGE_URL = 1_000;
+
+/**
+ * 페이지가 대표 그림으로 내건 주소(og:image, twitter:image). 화면의 카드에 붙일 때만 쓰고 에이전트에게는 건네지 않는다.
+ * 그림은 사용자의 브라우저가 직접 받으므로 https이고, 로그인 정보가 없고, 이름이 붙은 바깥 주소만 받는다(IP 주소, 내부 이름은 버린다).
+ */
+export function pageImage(html: string, pageUrl: string): string | null {
+  const found = new Map<string, string>();
+  for (const tag of html.slice(0, 400_000).matchAll(/<meta\b[^>]*>/gi)) {
+    const attr = (name: string) => {
+      const m = new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i").exec(tag[0]);
+      return m ? decodeEntities(m[2] ?? m[3] ?? "").trim() : "";
+    };
+    const key = (attr("property") || attr("name")).toLowerCase();
+    const content = attr("content");
+    if (content && IMAGE_KEYS.includes(key) && !found.has(key)) found.set(key, content);
+  }
+  for (const key of IMAGE_KEYS) {
+    const raw = found.get(key);
+    if (!raw) continue;
+    try {
+      const url = new URL(raw, pageUrl);
+      const host = bareHost(url.hostname);
+      url.hash = "";
+      if (url.protocol === "https:" && !url.username && !url.password && !isIP(host) && host.includes(".") && !PRIVATE_NAME.test(host) && url.href.length <= MAX_IMAGE_URL) return url.href;
+    } catch { /* 주소가 아니면 다음 것을 본다 */ }
+  }
+  return null;
+}
+const siteOf = (url: string) => new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+
 // ── 검색 결과 읽기 ───────────────────────────────────────────────────────
 const SEARCH_URL: Record<SearchEngine, (query: string) => string> = {
   naver: (q) => `https://search.naver.com/search.naver?where=web&query=${encodeURIComponent(q)}`,
@@ -387,6 +422,8 @@ export function createWebResearch(deps: WebResearchDeps) {
   const runs = new Map<string, Run>();
   /** 대화마다 검색 결과로 나온 주소. 답변이 끝나도 같은 대화 안에서는 남는다. */
   const known = new Map<string, Set<string>>();
+  /** 대화마다 읽은 페이지. 카드에 붙일 제목과 대표 그림을 기억한다. */
+  const pages = new Map<string, Map<string, PageCard>>();
 
   const requireRun = (sessionId: string | null): Run => {
     const run = sessionId ? runs.get(sessionId) : undefined;
@@ -428,8 +465,19 @@ export function createWebResearch(deps: WebResearchDeps) {
     known.delete(sessionId); // 최근에 쓴 대화를 뒤로 보낸다
     known.set(sessionId, set);
     for (const url of urls) if (set.size < MAX_KNOWN_URLS) set.add(url);
-    while (known.size > MAX_KNOWN_SESSIONS) known.delete(known.keys().next().value!);
+    while (known.size > MAX_KNOWN_SESSIONS) {
+      const oldest = known.keys().next().value!;
+      known.delete(oldest);
+      pages.delete(oldest);
+    }
   };
+  const keep = (sessionId: string, urls: string[], page: PageCard) => {
+    remember(sessionId, []); // 이 대화를 최근 것으로 올리고, 오래된 대화는 함께 잊는다
+    const read = pages.get(sessionId) ?? new Map<string, PageCard>();
+    pages.set(sessionId, read);
+    for (const url of urls) if (read.has(url) || read.size < MAX_KNOWN_URLS) read.set(url, page);
+  };
+  const typedBy = (sessionId: string, url: string) => deps.userTexts(sessionId).some((text) => urlsIn(text).has(url));
 
   return {
     limits,
@@ -446,7 +494,7 @@ export function createWebResearch(deps: WebResearchDeps) {
       await closeBrowser(run);
     },
     /** 대화를 지울 때 부른다. */
-    forget(sessionId: string) { known.delete(sessionId); },
+    forget(sessionId: string) { known.delete(sessionId); pages.delete(sessionId); },
     isActive: (sessionId: string) => runs.has(sessionId),
 
     async search(sessionId: string | null, input: { query: string; engine: SearchEngine; limit?: number }): Promise<{ engine: SearchEngine; query: string; results: SearchResult[] }> {
@@ -471,8 +519,7 @@ export function createWebResearch(deps: WebResearchDeps) {
       const wanted = normalizeUrl(String(input.url ?? ""));
       if (!wanted) throw new WebRefusal("http·https로 시작하는 전체 주소만 열 수 있습니다.");
       // 어디서 나온 주소인지 먼저 본다. 모르는 주소는 이름 풀이조차 하지 않는다.
-      const typed = () => deps.userTexts(sessionId!).some((text) => urlsIn(text).has(wanted));
-      if (!known.get(sessionId!)?.has(wanted) && !typed()) {
+      if (!known.get(sessionId!)?.has(wanted) && !typedBy(sessionId!, wanted)) {
         throw new WebRefusal("이 주소는 이번 대화의 검색 결과에도, 사용자가 직접 적은 메시지에도 없어서 열지 않습니다. web_search로 먼저 찾거나, 사용자에게 주소를 직접 적어 달라고 하세요.");
       }
       await checkDestination(wanted, resolve, own());
@@ -482,7 +529,29 @@ export function createWebResearch(deps: WebResearchDeps) {
       // 다른 주소로 넘겨졌으면 거쳐 온 주소를 하나씩 다시 확인한다. 내부망으로 넘어갔으면 내용을 버린다.
       for (const hop of new Set([...page.hops, page.url])) if (hop !== wanted) await checkDestination(hop, resolve, own());
       const { text, truncated } = extractText(page.html, limits.textChars);
-      return { title: page.title.replace(/\s+/g, " ").trim(), url: page.url, text, truncated };
+      const title = page.title.replace(/\s+/g, " ").trim();
+      // 대표 그림은 카드에 붙이려고 기억만 한다. 그림 주소도 읽는 주소처럼 이름을 풀어 보고, 내부망으로 풀리면 버린다.
+      let image = pageImage(page.html, page.url);
+      if (image) await publicAddresses(new URL(image).hostname, resolve, own()).catch(() => { image = null; });
+      const final = normalizeUrl(page.url) ?? wanted;
+      keep(sessionId!, [wanted, final], { url: final, title, site: siteOf(final), ...(image ? { image } : {}) });
+      return { title, url: page.url, text, truncated };
+    },
+
+    /**
+     * 화면의 카드가 가리킬 페이지. 읽을 수 있는 주소와 같은 범위(이번 대화에서 읽은 페이지, 검색 결과, 사용자가 적은 주소)만 받는다.
+     * 그림은 이 대화에서 읽은 페이지의 대표 그림만 붙는다. 에이전트가 그림 주소를 정할 수 없으므로, 그림 주소에 데이터를 실어 내보낼 수 없다.
+     */
+    card(sessionId: string | null, input: { url: string }): PageCard {
+      if (!sessionId) throw new WebRefusal("카드는 채팅에서 답하는 동안에만 보여 줄 수 있습니다.");
+      const wanted = normalizeUrl(String(input.url ?? ""));
+      if (!wanted) throw new WebRefusal("카드의 url에는 http·https로 시작하는 전체 주소만 넣을 수 있습니다.");
+      const read = pages.get(sessionId)?.get(wanted);
+      if (read) return read;
+      if (!known.get(sessionId)?.has(wanted) && !typedBy(sessionId, wanted)) {
+        throw new WebRefusal(`이 주소(${wanted.slice(0, 80)})는 이번 대화에서 읽은 페이지에도, 검색 결과에도, 사용자가 직접 적은 메시지에도 없어서 카드로 만들지 않습니다. 주소를 고치거나 줄이지 말고 web_search·web_read에 나온 그대로 넣어 주세요.`);
+      }
+      return { url: wanted, title: "", site: siteOf(wanted) };
     },
   };
 }

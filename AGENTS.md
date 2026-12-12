@@ -28,6 +28,8 @@
 - Windows·macOS·Linux에서 같은 명령으로 돌아야 합니다. npm 스크립트에 셸 문법(`이름=값 명령`)을 쓰지 않고, 운영체제마다 다른 동작은 운영체제를 인자로 받게 만들어 `tests/platform.test.ts`에서 세 운영체제를 모두 확인합니다. 바깥 명령은 `src/core/command.ts`의 실행기로 부릅니다.
 - 비밀 값(인증서 비밀번호 등)은 `src/core/secrets.ts`로만 저장하고 꺼냅니다. 명령 인자, 로그, 오류 글에 싣지 않습니다. 바꿀 때는 `tests/secrets.test.ts`에 테스트를 더하고 README의 ‘인증서 비밀번호’ 절도 고칩니다.
 - 정적 데모(`npm run build:demo`, `web/src/static-demo`, `scripts/make-static-demo.ts`)는 서버 없이 열리는 화면입니다. 화면이 새 `/api` 경로를 부르면 가짜 서버(`backend.ts`)에도 더하고, 추천 질문을 바꾸면 준비된 답변도 고칩니다. 답변의 숫자는 손으로 적지 않고 스크립트에서 계산하며, `tests/static-demo.test.ts`로 확인합니다. 데모용 코드는 `__STATIC_DEMO__` 뒤에 두어 평소 빌드에 들어가지 않게 합니다.
+- 발견(`src/core/insights.ts`)은 DB와 AI를 쓰지 않는 순수한 계산으로 두고, 서버·정적 데모·`find_insights` 도구가 같은 함수를 씁니다. 규칙을 더하거나 고칠 때는 `tests/insights.test.ts`에 손으로 셀 수 있는 내역으로 테스트를 더하고, 내역이 모자랄 때는 짐작하지 않고 무엇이 더 필요한지(`need`)를 돌려주게 합니다. AI가 쓰는 발견(`src/core/findings.ts`, `save_findings`, `jobs.ts`의 발견 찾기)은 문장만 AI가 쓰게 하고, 화면에 나오는 숫자는 AI가 적지 못하게 합니다: 숫자는 SQL로 계산해 `{이름}` 자리에 서버가 채우고, 저장 전에 SQL을 실제로 돌려 봅니다. 이 규칙을 바꿀 때는 `tests/findings.test.ts`에 테스트를 더합니다. 발견 찾기 작업에 도구를 더 열지 않습니다. 바꾸면 README의 ‘발견’ 절도 고칩니다.
+- 미니앱(`src/core/apps.ts`, `src/core/expr.ts`, `src/core/app-catalog.ts`)은 코드가 아니라 정의로 둡니다. 계산식은 `expr.ts`의 계산기로만 읽고 `eval`이나 `Function`을 쓰지 않으며, 함수는 `EXPR_FUNCTIONS`에 적어 둔 것만 부릅니다. 입력값은 식에만 넣고 SQL에 끼워 넣지 않습니다. 미니앱이 HTML이나 스크립트를 싣게 하지 않습니다. 기본 미니앱을 더하거나 고칠 때는 `tests/apps.test.ts`(정의 검사)와 `tests/agent.test.ts`(실제 원장에서 SQL이 도는지)가 통과해야 하고, `npm run demo:fixtures`로 정적 데모의 화면도 다시 만듭니다. 바꾸면 README의 ‘보드의 미니앱’ 절도 고칩니다.
 - 주석과 사용자에게 보이는 글은 한국어로 씁니다.
 
 ## 디자인 원칙

@@ -7,7 +7,7 @@ import { connect } from "node:net";
 import { IGNORE_EMBEDDED } from "../src/core/untrusted.ts";
 import { browserLaunchArgs, normalChromeUserAgent } from "../src/agent/browser.ts";
 import {
-  checkDestination, cleanQuery, createWebResearch, extractText, isBotWall, isPublicAddress, parseSearchResults, publicAddresses,
+  checkDestination, cleanQuery, createWebResearch, extractText, isBotWall, isPublicAddress, pageImage, parseSearchResults, publicAddresses,
   startGuardProxy, urlsIn, WEB_LIMITS, WebRefusal, wrapWebContent, type PageSnapshot, type WebLimits,
 } from "../src/agent/web.ts";
 
@@ -125,6 +125,64 @@ test("출처 확인: 이번 대화의 검색 결과에 나온 주소와 사용�
   research.forget("s1");
   await refused(research.read("s1", { url: "https://portal.bank.example.org/compare/loan.php" }), other);
   await research.endRun("s1");
+  await research.endRun("s2");
+});
+
+test("대표 그림: https이고 이름이 붙은 바깥 주소만 받는다", () => {
+  const at = "https://shop.example.com/item/1";
+  const head = (meta: string) => `<html><head><title>매물</title>${meta}</head><body></body></html>`;
+  assert.equal(pageImage(head(`<meta property="og:image" content="https://img.example.com/a.jpg?w=600&amp;h=400#top">`), at), "https://img.example.com/a.jpg?w=600&h=400");
+  assert.equal(pageImage(head(`<meta content='/thumb/1.jpg' property='og:image' />`), at), "https://shop.example.com/thumb/1.jpg"); // 속성 순서, 작은따옴표, 사이트 안 경로
+  assert.equal(pageImage(head(`<meta name="twitter:image" content="https://img.example.com/t.jpg"><meta property="og:image" content="https://img.example.com/o.jpg">`), at), "https://img.example.com/o.jpg");
+  assert.equal(pageImage(head(`<meta name="twitter:image" content="https://img.example.com/t.jpg">`), at), "https://img.example.com/t.jpg");
+  assert.equal(pageImage(head(`<meta property="og:image" content="https://img.example.com/first.jpg"><meta property="og:image" content="https://img.example.com/second.jpg">`), at), "https://img.example.com/first.jpg");
+  // 받지 않는 그림은 건너뛰고 다음 것을 본다.
+  assert.equal(pageImage(head(`<meta property="og:image" content="http://img.example.com/plain.jpg"><meta name="twitter:image" content="https://img.example.com/t.jpg">`), at), "https://img.example.com/t.jpg");
+  for (const bad of ["http://img.example.com/a.jpg", "https://192.168.0.1/a.jpg", "https://93.184.216.34/a.jpg", "https://nas.local/a.jpg", "https://printer/a.jpg", "https://box.tail1234.ts.net/a.jpg",
+    "https://user:pw@img.example.com/a.jpg", "javascript:alert(1)", "data:image/png;base64,AAAA", `https://img.example.com/${"a".repeat(1_000)}.jpg`, ""]) {
+    assert.equal(pageImage(head(`<meta property="og:image" content="${bad}">`), at), null, bad);
+  }
+  assert.equal(pageImage(`<html><head><meta name="description" content="https://img.example.com/a.jpg"><meta data-name="og:image" content="https://img.example.com/x.jpg"></head></html>`, at), null);
+});
+
+test("카드: 읽거나 찾은 주소와 사용자가 적은 주소만 가리키고, 그림은 읽은 페이지의 것만 붙는다", async () => {
+  const portal = "https://portal.bank.example.org/compare/loan.php", news = "https://news.example.co.kr/view/1001", typed = "https://typed.example.com/p";
+  const withImage = (image: string) => `<html><head><title>가계대출금리</title><meta property="og:image" content="${image}"></head><body><main><p>${"평균 금리는 연 5.12%입니다. ".repeat(20)}</p></main></body></html>`;
+  const { research } = fake((url) => (url.startsWith("https://search.naver.com/") ? { html: NAVER }
+    : url === news ? { html: withImage("https://router.example.com/cam.jpg"), title: "기사" }
+    : url === typed ? { url: "https://www.final.example.com/p?id=1", hops: [typed, "https://www.final.example.com/p?id=1"], html: withImage("/img/p.png"), title: "넘겨진 곳" }
+    : { html: withImage("https://img.example.com/loan.jpg"), title: " 가계대출금리 \n" }), { s1: [`${typed} 봐 줘`] });
+  const none = /카드로 만들지 않습니다/;
+  const refusedCard = (sessionId: string | null, url: string, pattern: RegExp) => assert.throws(() => research.card(sessionId, { url }), (e: Error) => e instanceof WebRefusal && pattern.test(e.message));
+  research.beginRun("s1");
+  research.beginRun("s2");
+  await research.search("s1", { query: "신용대출 금리 비교공시", engine: "naver" });
+
+  // 검색 결과에만 있고 읽지 않은 주소: 카드는 되지만 제목과 그림은 없다.
+  assert.deepEqual(research.card("s1", { url: portal }), { url: portal, title: "", site: "portal.bank.example.org" });
+  // 읽은 주소: 서버가 그 페이지에서 본 제목과 대표 그림이 붙는다. # 뒤만 다른 주소는 같은 주소로 본다.
+  await research.read("s1", { url: portal });
+  assert.deepEqual(research.card("s1", { url: `${portal}#rates` }), { url: portal, title: "가계대출금리", site: "portal.bank.example.org", image: "https://img.example.com/loan.jpg" });
+  // 그림 주소가 내부망으로 풀리면 그림 없이 둔다.
+  await research.read("s1", { url: news });
+  assert.deepEqual(research.card("s1", { url: news }), { url: news, title: "기사", site: "news.example.co.kr" });
+  // 사용자가 적은 주소는 읽기 전에도 카드가 되고, 읽은 뒤에는 넘겨진 주소로도 같은 카드가 나온다. 사이트 이름에서 www.는 뗀다.
+  assert.deepEqual(research.card("s1", { url: typed }), { url: typed, title: "", site: "typed.example.com" });
+  await research.read("s1", { url: typed });
+  const moved = { url: "https://www.final.example.com/p?id=1", title: "넘겨진 곳", site: "final.example.com", image: "https://www.final.example.com/img/p.png" };
+  assert.deepEqual([research.card("s1", { url: typed }), research.card("s1", { url: moved.url })], [moved, moved]);
+
+  // 그 밖의 주소: 카드로 만들지 않는다. 같은 사이트의 다른 주소도, 다른 대화에서 읽은 주소도 안 된다.
+  refusedCard("s1", "https://evil.example.net/collect?data=잔액", none);
+  refusedCard("s1", "https://portal.bank.example.org/compare/other.php", none);
+  refusedCard("s2", portal, none);
+  refusedCard("s1", "ftp://portal.bank.example.org/a", /전체 주소만/);
+  refusedCard(null, portal, /답하는 동안에만/);
+  // 답이 끝난 뒤에도 같은 대화에서는 남고, 대화를 지우면 잊는다.
+  await research.endRun("s1");
+  assert.equal(research.card("s1", { url: portal }).image, "https://img.example.com/loan.jpg");
+  research.forget("s1");
+  refusedCard("s1", portal, none);
   await research.endRun("s2");
 });
 
