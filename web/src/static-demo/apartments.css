@@ -1,0 +1,9 @@
+/* 위에서부터 차례로 그린 세 장의 예시를 카드 비율에 맞춰 보여 준다. */
+.lcard-img:has(img[src*="#sample-"]) { position: relative; overflow: hidden; }
+.lcard-img img[src*="#sample-"] { position: absolute; inset: 0; }
+.lcard-img img[src$="#sample-0"] { object-position: center 1.5%; }
+.lcard-img img[src$="#sample-2"] { object-position: center 98.5%; }
+.lcard-img:has(img[src*="#sample-"])::after {
+  content: "AI 예시 이미지"; position: absolute; right: 8px; bottom: 8px;
+  background: var(--dim); color: var(--brand-ink); border-radius: 8px; font-size: 12px; padding: 4px 7px;
+}

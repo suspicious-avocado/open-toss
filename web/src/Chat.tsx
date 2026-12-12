@@ -5,7 +5,7 @@ import { api, openEvents, type AppState, type AskAnswer, type Message, type Part
 import { AskCard, patchAsk } from "./Ask.tsx";
 import { Composer } from "./Composer.tsx";
 import { installOffered, installOrGuide, watchInstall } from "./install.ts";
-import { DEMO_NOTICE } from "./static-demo/labels.ts";
+import { APARTMENT_QUESTION, DEMO_NOTICE } from "./static-demo/labels.ts";
 import { SUGGESTIONS } from "./suggestions.ts";
 import { Icon, Mark, Markdown, Sheet } from "./ui.tsx";
 import { LinkCards } from "./LinkCards.tsx";
@@ -172,7 +172,7 @@ export function Chat({ state, sessionId, setSessionId, draft, setDraft, outbox, 
             <h2>무엇이든 물어보세요.</h2>
             <p>{__STATIC_DEMO__ ? DEMO_NOTICE : state?.mode === "demo" ? "지금은 데모 모드입니다. 가짜 데이터로 분석과 목표를 볼 수 있어요." : collectLine(state)}</p>
             <div className="suggest">
-              {SUGGESTIONS.map(([kind, text]) => (
+              {(__STATIC_DEMO__ ? [APARTMENT_QUESTION, ...SUGGESTIONS] : SUGGESTIONS).map(([kind, text]) => (
                 <button key={text} onClick={() => void send(text)}><small>{kind}</small>{text}</button>
               ))}
             </div>

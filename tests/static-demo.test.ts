@@ -16,6 +16,7 @@ import {
   type DemoEvent, type DemoFixtures, type DemoMessage, type DemoPart, type DemoScript,
 } from "../web/src/static-demo/backend.ts";
 import { won, wonShort } from "../web/src/static-demo/format.ts";
+import { APARTMENT_QUESTION } from "../web/src/static-demo/labels.ts";
 import { SUGGESTIONS } from "../web/src/suggestions.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -404,7 +405,7 @@ const says = (script: DemoScript, ...amounts: string[]) => { for (const amount o
 test("추천 질문마다 준비된 답변이 있고, 같은 뜻으로 물어도 찾는다", () => {
   const { scripts } = fixtures.demo;
   assert.equal(SUGGESTIONS.length, 6);
-  assert.deepEqual(scripts.map((s) => s.question), SUGGESTIONS.map(([, text]) => text));
+  assert.deepEqual(scripts.map((s) => s.question), [APARTMENT_QUESTION, ...SUGGESTIONS].map(([, text]) => text));
   for (const s of scripts) {
     assert.equal(pickScript(scripts, s.question), s);
     assert.equal(pickScript(scripts, `  ${s.question.replace(/[?.]/g, "")} `), s);
@@ -773,7 +774,7 @@ test("답하는 중에 보낸 메시지는 줄을 섰다가 이어서 가고, �
 const vite = join(ROOT, "node_modules/vite/bin/vite.js");
 const filesUnder = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((f) => (f.isDirectory() ? filesUnder(join(dir, f.name)) : [join(dir, f.name)]));
 /** 데모에만 있어야 하는 글: 가짜 데이터의 카드 이름, 준비된 답변, 데모 안내 문구와 저장소 주소. */
-const DEMO_ONLY = ["데모카드", "준비된 질문", "데모에서는 쓸 수 없어요", "설치해서 내 데이터로 쓰기", "github.com/suspicious-avocado", "demo.invalid"];
+const DEMO_ONLY = ["데모카드", "준비된 질문", "데모에서는 쓸 수 없어요", "남양주 아파트 세 곳", "다산한신휴플러스", "demo.invalid"];
 
 test("평소 빌드에는 정적 데모의 코드와 가짜 데이터가 들어가지 않는다", { skip: !existsSync(vite) && "vite가 설치되지 않았습니다." }, () => {
   const out = join(work, "dist");
@@ -807,6 +808,8 @@ test("정적 데모 빌드는 저장소 이름 아래 주소에서 열리고, �
   }
   const bundle = filesUnder(out).filter((f) => f.endsWith(".js")).map((f) => readFileSync(f, "utf8")).join("\n");
   for (const word of DEMO_ONLY) assert.ok(bundle.includes(word), word);
+  assert.ok(!bundle.includes("설치해서 내 데이터로 쓰기"));
+  assert.ok(filesUnder(out).some(f => /apartments-.*\.png$/.test(f)));
   assert.ok(bundle.includes(scriptFor("runway").text.split("\n")[0].replaceAll("**", "")) || bundle.includes("지금 퇴사하면 약"));
   // 서버를 부르는 코드는 남지 않는다 (첨부 파일 보기 링크만 /api를 가리키는데, 데모에는 첨부가 없다).
   assert.ok(!bundle.includes("EventSource") && !bundle.includes("sw.js") && !/fetch\(`?\/api/.test(bundle));
@@ -827,5 +830,23 @@ test("추천 질문의 차트가 글보다 먼저 나오고, 두 시나리오가
       assert.ok(s.chart && s.chart.points.length >= 2 && s.chart.points.every(p => Number.isFinite(p.value)));
       if (s.id === "spending") assert.deepEqual(s.chart.points.map(p => p.value), [s.facts.prevSame, s.facts.spend]);
     }
+  }
+});
+
+test("남양주 거래 카드와 저축 차트의 부족액이 같고 움직임 설정과 무관하게 저장된다", async () => {
+  const s = scriptFor("namyangju");
+  const { cash, loan, price, monthly, months } = s.facts;
+  const gap = price - cash - loan;
+  assert.equal(pickScript(fixtures.demo.scripts, "남양주 아파트 비교")?.id, s.id);
+  assert.equal(months, Math.ceil(gap / monthly));
+  assert.ok(s.chart?.kind === "line");
+  assert.deepEqual(s.chart.points.map(p => p.value), [gap, gap - 6 * monthly, gap - 12 * monthly, 0]);
+  for (const streamed of [true, false]) {
+    const { messages } = await ask(instant({ streamed }), s.question);
+    const cards = messages[1].parts.find(p => p.type === "cards");
+    assert.equal(cards?.cards.length, 3);
+    assert.ok(cards?.cards[0].points?.includes("추가 자금 " + wonShort(gap) + " 필요"));
+    assert.equal(new Set(cards?.cards.map(c => c.url)).size, 3);
+    assert.equal(textOf(messages[1].parts), s.text);
   }
 });

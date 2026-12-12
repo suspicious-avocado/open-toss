@@ -18,6 +18,7 @@ import { parseAsk } from "../src/core/ask.ts";
 import type { Candidate, planBorrowing } from "../src/core/borrow.ts";
 import type { DemoBoard, DemoCardUsage, DemoFixtures, DemoGoal, DemoOverview, DemoScript, DemoStep, DemoTxn } from "../web/src/static-demo/backend.ts";
 import { won, wonShort } from "../web/src/static-demo/format.ts";
+import { APARTMENT_QUESTION } from "../web/src/static-demo/labels.ts";
 import { SUGGESTIONS } from "../web/src/suggestions.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -448,6 +449,39 @@ const LOAN_EXAMPLES: Candidate[] = [
       "이 데모는 실제로 웹을 찾아보지 않아요. 위 금리와 담보 비율은 **데모용 예시**이고, 설치한 앱은 지금 금리를 웹에서 찾아 출처와 기준일을 함께 적어요.",
       "",
       "실제 금리와 한도는 각 금융사의 심사로 정해지니, 받기 전에 금융사 앱에서 중도상환수수료와 함께 직접 확인하세요. 이 답은 금융 자문이 아니고, open-toss는 대출을 신청하지 않아요.",
+    ].join("\n"),
+  });
+}
+// 영상과 동일하게 부대비용을 제외한 가상 예산을 쓴다. 2026년 11월 다산동 전용 약 60㎡ 거래 사례.
+{
+  const cash = 185_000_000, loan = 300_000_000, monthly = 1_500_000;
+  const budget = cash + loan;
+  const trades = [
+    { name: "다산한신휴플러스", day: 4, price: 515_000_000 },
+    { name: "롯데낙천대", day: 6, price: 594_000_000 },
+    { name: "한화꿈에그린", day: 20, price: 725_000_000 },
+  ].sort((a, b) => a.price - b.price);
+  const nearest = trades[0], gap = nearest.price - budget, months = Math.ceil(gap / monthly);
+  const question = APARTMENT_QUESTION[1];
+  questions.unshift(question);
+  const summary = `**${nearest.name}**가 예시 예산 ${wonShort(budget)}에 가장 가까워요. 매달 ${wonShort(monthly)}씩 모으면 **${duration(months)}** 뒤에 부족한 ${wonShort(gap)}을 채워요.`;
+  scripts.unshift({
+    id: "namyangju", question, keywords: [["남양주"], ["다산동"]], tools: steps("real_estate_trades", "simulate_home_financing"),
+    facts: { cash, loan, monthly, budget, gap, months, price: nearest.price },
+    chart: { type: "chart", kind: "line", unit: "원", title: `${nearest.name} · 남은 부족액`,
+      points: [0, 6, 12, months].map(m => ({ label: m ? `${m}개월 뒤` : "지금", value: Math.max(0, gap - m * monthly) })) },
+    cards: trades.map(({ name, day, price }) => ({
+      title: name, subtitle: `매매 ${wonShort(price)}`, site: "자리톡",
+      url: "#:~:text=" + encodeURIComponent(name),
+      points: ["다산동 · 전용 약 60㎡", `2026년 11월 ${day}일 거래`, `추가 자금 ${wonShort(price - budget)} 필요`],
+    })),
+    summary,
+    text: [
+      summary, "",
+      `- 부대비용을 뺀 예시 자금 ${wonShort(cash)}에 대출 ${wonShort(loan)}을 더해 예산을 ${wonShort(budget)}으로 잡았어요.`,
+      `- 거래가 ${wonShort(nearest.price)}에서 예산을 빼면 ${wonShort(gap)}이 모자라요.`,
+      `- 집값과 대출액은 그대로 두고 저축 이자는 제외했어요. 이 대출액은 계산을 위한 가정이고 실제 한도는 심사에 따라 달라져요.`,
+      "", "영상 속 가상의 가구를 기준으로 한 계산입니다. 단지 그림은 AI로 만든 예시이고 거래가는 과거 계약 금액입니다.",
     ].join("\n"),
   });
 }

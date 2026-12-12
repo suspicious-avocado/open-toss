@@ -8,7 +8,6 @@ import { Boards } from "./Boards.tsx";
 import { Alerts } from "./Alerts.tsx";
 import { AlertsContext } from "./Bell.tsx";
 import { Settings } from "./Settings.tsx";
-import { DEMO_INSTALL_LABEL, DEMO_REPO_URL } from "./static-demo/labels.ts";
 import { paintChrome } from "./theme.ts";
 import { Icon } from "./ui.tsx";
 
@@ -23,10 +22,10 @@ export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [offline, setOffline] = useState("");
   const [pairError, setPairError] = useState("");
-  const [tab, setTab] = useState<Tab>("home");
+  const [tab, setTab] = useState<Tab>(__STATIC_DEMO__ && location.hash === "#chat" ? "chat" : "home");
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [state, setState] = useState<AppState | null>(null);
-  const [sessionId, setSessionIdRaw] = useState<string | null>(() => localStorage.getItem("ot.session"));
+  const [sessionId, setSessionIdRaw] = useState<string | null>(() => __STATIC_DEMO__ ? null : localStorage.getItem("ot.session"));
   const [draft, setDraft] = useState("");
   const [outbox, setOutbox] = useState<Outbox>(null);
   const [version, setVersion] = useState(0); // 데이터가 바뀔 때마다 올려 각 탭이 다시 읽게 한다
@@ -36,6 +35,7 @@ export function App() {
 
   const setSessionId = useCallback((id: string | null) => {
     setSessionIdRaw(id);
+    if (__STATIC_DEMO__) return;
     if (id) localStorage.setItem("ot.session", id); else localStorage.removeItem("ot.session");
   }, []);
   const loadSession = useCallback(async () => {
@@ -129,12 +129,6 @@ export function App() {
   return (
     <AlertsContext.Provider value={{ unread: badge, open: openAlerts }}>
     <div className={`app${plain ? " plain" : ""}`}>
-      {/* 정적 데모: 어느 화면에서든 설치 안내로 갈 수 있는 작은 줄을 맨 위에 둔다. */}
-      {__STATIC_DEMO__ && (
-        <a className="demo-link" href={DEMO_REPO_URL} target="_blank" rel="noopener noreferrer">
-          <span className="tag blue">데모</span>{DEMO_INSTALL_LABEL}<Icon.chevron />
-        </a>
-      )}
       {fatal && <div className="err" style={{ margin: 12 }}>{fatal}</div>}
       <div className="view plain" hidden={!showChat} style={!showChat ? { display: "none" } : undefined}>
         <Chat state={state} sessionId={sessionId} setSessionId={setSessionId} draft={draft} setDraft={setDraft} outbox={outbox}

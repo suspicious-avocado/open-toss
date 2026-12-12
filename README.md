@@ -1,17 +1,21 @@
 <h1 align="center">open-toss</h1>
 
-<a href="https://suspicious-avocado.github.io/open-toss/watch/">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/runway-preview.png">
-    <img width="100%" src="docs/social-animated.gif" alt="퇴사 후 생활 가능 기간을 현재 지출과 월 30만 원 절약 시로 나눠 그린 차트. 클릭하면 시연 영상이 열립니다.">
-  </picture>
-</a>
+<p align="center"><strong>내 거래 내역으로 집 살 예산과 퇴사 후 생활비를 계산하는 오픈소스 금융 앱</strong></p>
+<p align="center">은행·카드 내역을 내 컴퓨터에 모으고, Claude Code나 Codex로 질문하세요.</p>
+<p align="center"><a href="https://suspicious-avocado.github.io/open-toss/?v=preview#chat"><strong>설치 없이 질문해 보기</strong></a> · <a href="#내-거래로-시작하기">내 거래로 시작하기</a> · <a href="#금융-데이터는-어디로-가나요">데이터 처리</a></p>
 
-<p align="center"><a href="https://suspicious-avocado.github.io/open-toss/watch/">시연 영상</a> · <a href="#내-거래로-시작하기"><strong>설치하기</strong></a> · <a href="docs/install.mp4">설치 영상</a> · <a href="#금융-데이터는-어디로-가나요">데이터 처리</a> · <a href="#지원하는-은행카드사">지원 금융기관</a></p>
+| [남양주 아파트와 대출 비교](https://suspicious-avocado.github.io/open-toss/watch/loan/?v=charts) | [내가 놓친 반복 지출 발견](https://suspicious-avocado.github.io/open-toss/?v=preview) | [지금 퇴사하면 얼마나 쉴까?](https://suspicious-avocado.github.io/open-toss/watch/) |
+| :---: | :---: | :---: |
+| [![남양주 단지별 실거래가와 추가로 필요한 자금](docs/preview-loan.png)](https://suspicious-avocado.github.io/open-toss/watch/loan/?v=charts) | [![매달 반복되는 결제 여섯 건의 금액과 계산 근거](docs/preview-home.png)](https://suspicious-avocado.github.io/open-toss/?v=preview) | [![현재 지출과 매달 30만 원 절약 시 예상 잔액 비교](docs/preview-runway.png)](https://suspicious-avocado.github.io/open-toss/watch/) |
+| [우대금리별 월 상환액 보기 · 55초](https://suspicious-avocado.github.io/open-toss/watch/loan/?v=charts) | [홈에서 발견 카드 열기](https://suspicious-avocado.github.io/open-toss/?v=preview) | [두 가지 소비 계획 보기 · 26초](https://suspicious-avocado.github.io/open-toss/watch/) |
 
-예시에서는 최근 석 달의 소비와 대출 상환액을 합쳐 매달 약 271만 원이 필요해요. 지금처럼 쓰면 약 **1년**, 매달 30만 원을 줄이면 **1년 2개월** 동안 생활할 수 있다는 추정이 나옵니다. [가상 데이터와 준비된 답변 보기](https://suspicious-avocado.github.io/open-toss/)
+**웹 데모**는 가상 가계와 준비된 답변으로 동작합니다. 채팅에서 남양주 질문을 누르면 단지별 거래가와 부족한 자금을 비교할 수 있습니다. 홈의 **발견** 카드를 누르면 반복 결제의 계산 근거와 거래 내역이 열립니다. 영상 속 대출 조건 비교는 별도 시연입니다.
 
-**원장은 내 컴퓨터에 저장합니다.** 채팅·자동 분류·루틴을 쓰면 거래 금액과 적요를 포함한 조회 결과가 AI 제공자에게 전송될 수 있습니다. 송금·주문·가입·대출 신청 기능은 없습니다. 토스·기업은행·현대카드와 무관한 비공식 프로젝트입니다.
+**내 거래를 넣기 전에** [데이터 처리 안내](#금융-데이터는-어디로-가나요)를 확인하세요. 원장은 내 컴퓨터에 저장합니다. 자동 분류와 AI 발견은 기본으로 켜져 있고, 거래 금액과 적요가 Anthropic 또는 OpenAI에 전송될 수 있습니다.
+
+송금·주문·대출 신청 기능은 없습니다. 토스·기업은행·현대카드와 무관한 비공식 프로젝트입니다.
+
+[지원 금융기관](#지원하는-은행카드사) · [설치 영상](docs/install.mp4) · [폰에서 쓰기](#폰에서-쓰기-아이폰--안드로이드)
 
 ## 내 거래로 시작하기
 
@@ -49,6 +53,13 @@ npm start
 기본 저장 폴더는 `data/main`입니다. 거래·대화가 있는 DB 외에 설정, 접속 토큰, 첨부 파일 등이 있으니 폴더 전체를 비공개로 보관하세요. [보관 기간과 외부 전송](SECURITY.md) · [안전장치](#안전장치) · [주의할 점](#주의할-점)
 
 ## 차트로 보는 답변
+
+<a href="https://suspicious-avocado.github.io/open-toss/watch/">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/runway-preview.png">
+    <img width="100%" src="docs/social-animated.gif" alt="퇴사 후 생활 가능 기간을 현재 지출과 월 30만 원 절약 시로 나눠 그린 차트. 클릭하면 시연 영상이 열립니다.">
+  </picture>
+</a>
 
 퇴사 후 생활 기간을 물으면 자산이 줄어드는 추이를 선으로 그립니다. “한 달에 30만 원을 줄이면?”처럼 절약액을 함께 말하면 두 시나리오를 같은 축에서 비교합니다. 시뮬레이션 기간 안에 자산이 소진되지 않으면 예상 기간을 임의로 표시하지 않습니다.
 

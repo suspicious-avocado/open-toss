@@ -48,7 +48,7 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
   const [firstRun, setFirstRun] = useState(false);
   const insightStart = useRef<string | undefined>(undefined); // 홈 카드에서 누른 발견. 발견 화면이 그것부터 연다
   const firstClosed = useRef(false); // 이번에 한 번 닫았으면(기다리다 나갔어도) 다시 덮지 않는다
-  useEffect(() => { if (!firstClosed.current && firstAnalysisDue(report)) setFirstRun(true); }, [report]);
+  useEffect(() => { if (!__STATIC_DEMO__ && !firstClosed.current && firstAnalysisDue(report)) setFirstRun(true); }, [report]);
   const openDetail = (section: SectionId | "all" | "cards" | "insights") => {
     // 폰의 뒤로 가기로 상세 화면만 닫히도록 방문 기록을 한 칸 쌓는다.
     history.pushState({ ot: section === "cards" ? "cards" : "assets" }, "");
@@ -114,7 +114,7 @@ export function Data({ version, ask, onChanged, mode }: { version: number; ask: 
   return (
     <div className="view">
       <header className="top">
-        <h1>내 자산</h1>
+        <h1>{__STATIC_DEMO__ ? "내 자산 · 가상 데이터" : "내 자산"}</h1>
         {mode === "live" && <button className="pill" onClick={() => void collectNow()}>지금 수집</button>}
         <BellButton />
       </header>
