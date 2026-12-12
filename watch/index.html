@@ -8,8 +8,9 @@
     <meta property="og:title" content="오픈토스 · 내 돈에 대해 AI에게 물어보세요">
     <meta property="og:image" content="https://raw.githubusercontent.com/suspicious-avocado/open-toss/main/docs/social-preview.png">
     <link rel="icon" href="/open-toss/icons/favicon.png">
-    <style>main{width:min(100%,560px);margin:auto;padding:0 12px 12px}header{align-items:center;gap:8px;height:60px;font-weight:700;display:flex}header a{border-radius:var(--radius);background:var(--brand-soft);transition:transform var(--t-fast) var(--ease);margin-left:auto;padding:9px 14px;font-size:14px;text-decoration:none}header a:active{transform:scale(.96)}video{aspect-ratio:9/16;border-radius:var(--radius);background:var(--card);width:min(100%,max(180px,56.25dvh - 40.5px));margin:auto;display:block}</style>
-    <link rel="stylesheet" crossorigin href="/open-toss/assets/styles-qXuSvCed.css">
+    <script type="module" crossorigin src="/open-toss/assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
+    <script type="module" crossorigin src="/open-toss/assets/watch-D9L7snGu.js"></script>
+    <link rel="stylesheet" crossorigin href="/open-toss/assets/watch-CNis1bma.css">
   </head>
   <body>
     <main>
@@ -20,10 +21,5 @@
       </header>
       <video src="/open-toss/assets/open-toss-CREgsePf.mp4" aria-label="가상 거래 데이터로 생활 가능 기간을 비교하는 오픈토스 시연" controls muted playsinline preload="auto"></video>
     </main>
-    <script>
-      const video = document.querySelector("video");
-      const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (!reducedMotion()) video.play().catch(() => { /* 자동 재생이 차단되면 기본 재생 버튼을 쓴다. */ });
-    </script>
   </body>
 </html>
