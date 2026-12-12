@@ -8,16 +8,8 @@
     <meta property="og:title" content="오픈토스 · 내 돈에 대해 AI에게 물어보세요">
     <meta property="og:image" content="https://raw.githubusercontent.com/suspicious-avocado/open-toss/main/docs/social-preview.png">
     <link rel="icon" href="/icons/favicon.png">
-    <link rel="stylesheet" href="../src/styles.css">
-    <style>
-      main { width: min(100%, 560px); margin: auto; padding: 0 12px 12px; }
-      header { display: flex; align-items: center; gap: 8px; height: 60px; font-weight: 700; }
-      header a { margin-left: auto; padding: 9px 14px; border-radius: var(--radius); background: var(--brand-soft);
-        text-decoration: none; font-size: 14px; transition: transform var(--t-fast) var(--ease); }
-      header a:active { transform: scale(.96); }
-      video { display: block; margin: auto; width: min(100%, max(180px, (100dvh - 72px) * 9 / 16));
-        aspect-ratio: 9 / 16; border-radius: var(--radius); background: var(--card); }
-    </style>
+    <link rel="stylesheet" href="./watch.css">
+    <script type="module" src="./watch.js"></script>
   </head>
   <body>
     <main>
@@ -28,10 +20,5 @@
       </header>
       <video src="../../docs/open-toss.mp4" aria-label="가상 거래 데이터로 생활 가능 기간을 비교하는 오픈토스 시연" controls muted playsinline preload="auto"></video>
     </main>
-    <script>
-      const video = document.querySelector("video");
-      const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (!reducedMotion()) video.play().catch(() => { /* 자동 재생이 차단되면 기본 재생 버튼을 쓴다. */ });
-    </script>
   </body>
 </html>

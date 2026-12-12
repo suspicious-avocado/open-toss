@@ -58,7 +58,7 @@ export default defineConfig({
   build: {
     outDir: STATIC_DEMO ? DEMO_OUT : "dist",
     emptyOutDir: true,
-    rolldownOptions: STATIC_DEMO ? { input: [resolve("web/index.html"), resolve("web/watch/index.html")] } : {},
+    rolldownOptions: STATIC_DEMO ? { input: [resolve("web/index.html"), resolve("web/watch/index.html"), resolve("web/watch/loan/index.html")] } : {},
   },
   server: { proxy: { "/api": `http://127.0.0.1:${process.env.OPEN_TOSS_PORT ?? 8787}` } },
 });
