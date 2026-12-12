@@ -1,0 +1,1 @@
+var e=document.querySelector(`video`);matchMedia(`(prefers-reduced-motion: reduce)`).matches||e.play().catch(()=>{});
