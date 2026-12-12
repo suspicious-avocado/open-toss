@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="format-detection" content="telephone=no" />
     <link rel="manifest" href="/open-toss/manifest.webmanifest" />
-    <link rel="icon" href="/open-toss/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/open-toss/icons/favicon.png" type="image/png" sizes="64x64" />
     <link rel="apple-touch-icon" href="/open-toss/icons/apple-touch-icon.png" />
     <title>open-toss</title>
     <script>
@@ -24,8 +24,9 @@
       // 저장해 둔 테마를 첫 화면이 그려지기 전에 적용한다.
       try { var t = localStorage.getItem("ot.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
     </script>
-    <script type="module" crossorigin src="/open-toss/assets/index-DPCpQOFR.js"></script>
-    <link rel="stylesheet" crossorigin href="/open-toss/assets/index-BFJJOsvV.css">
+    <script type="module" crossorigin src="/open-toss/assets/index-Bpwjj7Am.js"></script>
+    <link rel="modulepreload" crossorigin href="/open-toss/assets/modulepreload-polyfill-P2Xu9kJm.js">
+    <link rel="stylesheet" crossorigin href="/open-toss/assets/index-7F1x4UsY.css">
   </head>
   <body>
     <div id="root"></div>
