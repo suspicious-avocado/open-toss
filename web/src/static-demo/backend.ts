@@ -1,3 +1,4 @@
+import { demoCodexModels } from "../../../src/demo/codex-models.ts";
 // 정적 데모의 가짜 서버.
 // 설치 없이 보는 데모에는 서버가 없어서, 화면이 보내는 /api 요청을 브라우저 안에서 대신 받는다.
 //  - 읽는 요청은 미리 만들어 둔 가짜 데이터(scripts/make-static-demo.ts)로 답한다.
@@ -387,6 +388,7 @@ export function createDemoBackend(fixtures: DemoFixtures, options: DemoOptions =
   // 상태·설정
   route("GET", "/session", () => db.session);
   route("POST", "/session/leave", unavailable);
+  route("GET", "/codex-models", () => demoCodexModels);
   route("GET", "/state", () => ({
     ...db.state,
     unreadChats: [...chats.values()].filter((c) => c.unread).length,

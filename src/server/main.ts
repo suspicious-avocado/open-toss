@@ -9,7 +9,9 @@ import * as ledger from "../core/ledger.ts";
 import * as boards from "../core/boards.ts";
 import * as assets from "../core/assets.ts";
 import { handleMcp, toolsForAudience } from "../agent/mcp.ts";
-import type { EngineName } from "../agent/engines.ts";
+import { demoCodexModels } from "../demo/codex-models.ts";
+import { codexModels } from "./codex-models.ts";
+import { WORKDIR, type EngineName } from "../agent/engines.ts";
 import * as jobs from "../agent/jobs.ts";
 import { webResearch } from "../agent/tools.ts";
 import { recentRuns } from "../agent/runs.ts";
@@ -151,6 +153,7 @@ route("POST", "/api/session/leave", ({ req, res, who }) => {
   res.setHeader("set-cookie", [setCookie(req, "ot", "", 0), setCookie(req, "otd", "", 0)]);
   return { ok: true };
 }, "public");
+route("GET", "/api/codex-models", () => DEMO ? demoCodexModels : codexModels(WORKDIR));
 route("GET", "/api/state", async ({ who }) => {
   const s = settings();
   return {

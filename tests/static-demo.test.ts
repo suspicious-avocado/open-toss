@@ -135,6 +135,8 @@ test("가짜 서버는 조회 경로마다 가짜 데이터를 그대로 돌려�
   const get = (path: string) => b.request("GET", path);
   assert.deepEqual(await get("/session"), fixtures.session);
   assert.deepEqual(await get("/state"), fixtures.state);
+  const catalog = await get("/codex-models") as { defaultModel: string; models: { id: string }[] };
+  assert.ok(catalog.models.some((m) => m.id === catalog.defaultModel));
   assert.deepEqual(await get("/collect"), fixtures.state.collect);
   assert.deepEqual(await get("/autostart"), fixtures.autostart);
   assert.deepEqual(await get("/phone"), fixtures.phone);

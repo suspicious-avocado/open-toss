@@ -4,16 +4,24 @@ import { DEMO_UNAVAILABLE } from "./static-demo/labels.ts";
 import { Icon, Sheet } from "./ui.tsx";
 
 // 고를 수 있는 모델. 빈 값은 "그 AI의 기본 모델"이다. 목록에 없는 모델은 직접 적을 수 있다.
-const MODELS: Record<Engine, { id: string; label: string; hint: string }[]> = {
-  claude: [
-    { id: "", label: "기본", hint: "Claude Code에 설정된 모델" },
-    { id: "claude-fable-5-2", label: "Fable 5.2", hint: "가장 깊이 생각해요" },
-    { id: "claude-opus-5-5", label: "Opus 5.5", hint: "복잡한 분석에 좋아요" },
-    { id: "claude-sonnet-5-5", label: "Sonnet 5.5", hint: "빠르고 균형 잡혀 있어요" },
-    { id: "claude-haiku-5-5", label: "Haiku 5.5", hint: "가장 빨라요" },
-  ],
-  codex: [{ id: "", label: "기본", hint: "Codex CLI에 설정된 모델" }],
-};
+type Model = { id: string; label: string; hint: string };
+type Catalog = { defaultModel: string; models: { id: string; label: string }[] };
+const CLAUDE_MODELS: Model[] = [
+  { id: "", label: "기본", hint: "Claude Code에 설정된 모델" },
+  { id: "claude-fable-5-2", label: "Fable 5.2", hint: "가장 깊이 생각해요" },
+  { id: "claude-opus-5-5", label: "Opus 5.5", hint: "복잡한 분석에 좋아요" },
+  { id: "claude-sonnet-5-5", label: "Sonnet 5.5", hint: "빠르고 균형 잡혀 있어요" },
+  { id: "claude-haiku-5-5", label: "Haiku 5.5", hint: "가장 빨라요" },
+];
+
+function codexOptions(catalog: Catalog | null): Model[] {
+  const models = catalog?.models ?? [];
+  const name = models.find((m) => m.id === catalog?.defaultModel)?.label || catalog?.defaultModel;
+  return [
+    { id: "", label: name ? `기본 · ${name}` : "기본", hint: "Codex CLI 설정을 따라요" },
+    ...models.map((m) => ({ ...m, hint: m.id })),
+  ];
+}
 const ENGINE_LABEL: Record<Engine, string> = { claude: "Claude", codex: "Codex" };
 const ACCEPT = "image/png,image/jpeg,image/webp,image/gif,application/pdf,.csv,.tsv,.txt,.md,.json";
 const MAX_FILES = 4;
@@ -50,8 +58,18 @@ export function Composer({ draft, setDraft, running, state, refreshState, onSend
 
   const engine: Engine = state?.settings.engine ?? "claude";
   const modelId = engine === "claude" ? (state?.settings.claudeModel ?? "") : (state?.settings.codexModel ?? "");
-  const modelLabel = MODELS[engine].find((m) => m.id === modelId)?.label ?? modelId;
-  const chip = modelId ? modelLabel : ENGINE_LABEL[engine];
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  useEffect(() => {
+    if (engine !== "codex" || (!picking && catalog)) return;
+    let active = true;
+    api<Catalog>("/codex-models").catch(() => ({ defaultModel: "", models: [] }))
+      .then((data) => { if (active) setCatalog(data); });
+    return () => { active = false; };
+  }, [engine, picking]);
+  const models = engine === "claude" ? CLAUDE_MODELS : codexOptions(catalog);
+  const effective = modelId || (engine === "codex" && catalog?.defaultModel) || "";
+  const modelLabel = models.find((m) => m.id === effective)?.label ?? effective;
+  const chip = effective ? modelLabel : ENGINE_LABEL[engine];
   const open = focused || draft.length > 0 || files.length > 0 || listening;
   const uploading = files.some((f) => !f.info && !f.error);
   const ready = draft.trim().length > 0 && !uploading && files.every((f) => f.info);
@@ -151,18 +169,20 @@ export function Composer({ draft, setDraft, running, state, refreshState, onSend
       )}
       <input ref={picker} type="file" hidden multiple accept={ACCEPT} onChange={(e) => addFiles(e.target.files)} />
 
-      {picking && state && <ModelSheet state={state} refreshState={refreshState} onClose={() => setPicking(false)} />}
+      {picking && state && <ModelSheet models={models} loading={engine === "codex" && !catalog} state={state} refreshState={refreshState} onClose={() => setPicking(false)} />}
     </div>
   );
 }
 
 /** AI와 모델 고르기. 고른 값은 설정에 저장되어 다음 메시지부터 쓰인다. */
-function ModelSheet({ state, refreshState, onClose }: { state: AppState; refreshState: () => void; onClose: () => void }) {
+function ModelSheet({ models, loading, state, refreshState, onClose }: { models: Model[]; loading: boolean; state: AppState; refreshState: () => void; onClose: () => void }) {
   const s = state.settings;
   const engine = s.engine;
   const current = engine === "claude" ? s.claudeModel : s.codexModel;
-  const known = MODELS[engine].some((m) => m.id === current);
-  const [custom, setCustom] = useState(known ? "" : current);
+  const known = models.some((m) => m.id === current);
+  const [typed, setTyped] = useState<Partial<Record<Engine, string>>>({});
+  const custom = typed[engine] ?? (known || loading ? "" : current);
+  const example = models[1]?.id;
   const patch = async (body: Partial<AppState["settings"]>) => { await api("/settings", { method: "PATCH", body }); refreshState(); };
   const setModel = (id: string) => patch(engine === "claude" ? { claudeModel: id } : { codexModel: id });
 
@@ -175,16 +195,18 @@ function ModelSheet({ state, refreshState, onClose }: { state: AppState; refresh
         </div>
         <p className="note" style={{ marginTop: 10 }}>open-toss를 켠 컴퓨터에 로그인된 {engine === "claude" ? "Claude Code" : "Codex CLI"} 구독을 그대로 씁니다.</p>
         <div style={{ marginTop: 8 }}>
-          {MODELS[engine].map((m) => (
-            <button className="row" key={m.id || "default"} style={{ textAlign: "left" }} onClick={async () => { setCustom(""); await setModel(m.id); close(); }}>
+          {loading && <p className="note" role="status">모델 목록을 불러오고 있어요…</p>}
+          {!loading && models.length === 1 && <p className="note">목록을 불러오지 못했어요. 기본 모델을 쓰거나 이름을 직접 적어 주세요.</p>}
+          {models.map((m) => (
+            <button className="row" key={m.id} style={{ textAlign: "left" }} onClick={async () => { await setModel(m.id); close(); }}>
               <div className="main"><div className="title">{m.label}</div><div className="sub">{m.hint}</div></div>
-              {known && current === m.id && <span className="tag blue">사용 중</span>}
+              {current === m.id && <span className="tag blue">사용 중</span>}
             </button>
           ))}
         </div>
         <label className="field"><span>다른 모델 이름 직접 적기</span>
-          <input className="input" value={custom} placeholder={engine === "claude" ? "예: claude-opus-5-5" : "예: Codex CLI의 모델 이름"} autoCapitalize="none" autoCorrect="off" spellCheck={false}
-            onChange={(e) => setCustom(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && custom.trim()) void setModel(custom.trim()).then(close); }} />
+          <input className="input" value={custom} placeholder={example ? `예: ${example}` : "Codex CLI의 모델 이름"} autoCapitalize="none" autoCorrect="off" spellCheck={false}
+            onChange={(e) => setTyped({ ...typed, [engine]: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter" && custom.trim()) void setModel(custom.trim()).then(close); }} />
         </label>
         <button className="btn block" style={{ marginTop: 10 }} disabled={!custom.trim()} onClick={() => void setModel(custom.trim()).then(close)}>이 모델 쓰기</button>
       </>

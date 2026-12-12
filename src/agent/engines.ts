@@ -34,7 +34,7 @@ export type RunInput = {
 };
 
 // 엔진이 내장 도구로 건드릴 수 있는 범위를 빈 폴더로 한정한다.
-const WORKDIR = join(DATA_DIR, "agent-workdir");
+export const WORKDIR = join(DATA_DIR, "agent-workdir");
 mkdirSync(WORKDIR, { recursive: true });
 const MCP_NAME = "opentoss";
 const stripPrefix = (name: string) => name.replace(/^mcp__opentoss__/, "");

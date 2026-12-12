@@ -728,3 +728,28 @@ test("집을 살 때: 자금 계획 계산은 원장의 돈과 대출을 읽어 
   assert.deepEqual(bare.scenarios.map((s: any) => [s.headline.maxLoan, s.headline.monthlyPayment]), [[160_000_000, null], [280_000_000, null]]);
   assert.ok(bare.missing.some((m: string) => m.includes("주택담보대출 후보")) && bare.missing.some((m: string) => m.includes("월 여유 자금")));
 });
+
+test("Codex 모델 목록은 설정을 우선하고 숨긴 항목과 다른 설정을 내보내지 않는다", async () => {
+  const { readCodexModels } = await import("../src/server/codex-models.ts");
+  for (const model of [null, "custom"]) {
+    const catalog = await readCodexModels(".", async (_file, _args, options) => {
+      const receive = options!.complete!;
+      assert.equal(receive(JSON.stringify({ id: 2, result: { config: { model, unrelated: "private" } } })), false);
+      assert.equal(receive(JSON.stringify({ id: 1, result: { data: [
+        { id: "one", displayName: "One", isDefault: true },
+        { id: "two", hidden: true }, { id: "three" }, null,
+      ] } })), true);
+      return { code: 0, missing: false, stdout: "", stderr: "" };
+    });
+    assert.deepEqual(catalog, {
+      defaultModel: model ?? "one",
+      models: [{ id: "one", label: "One" }, { id: "three", label: "three" }],
+    });
+  }
+});
+
+test("Codex CLI가 없으면 모델 목록을 비워 직접 입력을 유지한다", async () => {
+  const { readCodexModels } = await import("../src/server/codex-models.ts");
+  const catalog = await readCodexModels(".", async () => ({ code: null, missing: true, stdout: "", stderr: "" }));
+  assert.deepEqual(catalog, { defaultModel: "", models: [] });
+});
